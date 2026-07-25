@@ -9,14 +9,20 @@ node_modules/
 .pnp
 .pnp.js
 
-# Environment
-.env.*
-!.env.example
+# Environment and secrets (at any directory depth)
+**/.env
+**/.env.*
+!**/.env.example
 
 # Build outputs
 dist/
 build/
 .next/
+**/dist/
+**/build/
+**/.next/
+coverage/
+**/coverage/
 
 # TypeScript
 *.tsbuildinfo
@@ -29,6 +35,8 @@ npm-debug.log*
 .npm-cache-backend/
 .npm-cache-frontend/
 .npm-cache-root/
+.npm-cache*/
+**/.npm-cache*/
 .depwork/
 
 # OS
@@ -53,13 +61,33 @@ frontend/public/sw.js
 frontend/public/workbox-*.js
 
 # Git worktrees
+.claude/worktrees/
 .worktrees/
 
 # Local QA artifacts
 .playwright-mcp/
+playwright-report/
+test-results/
+**/playwright-report/
+**/test-results/
 /homepage*.png
 /pricing*.png
 /signin*.png
 /signup*.png
 /retest*.png
 /after-signin-click.png
+
+# Temporary agent and editor artifacts
+.claude/settings.local.json
+.agent-tmp/
+**/.agent-tmp/
+.tmp/
+tmp/
+temp/
+**/.tmp/
+**/tmp/
+**/temp/
+*.tmp
+*.temp
+*.bak
+*.orig
