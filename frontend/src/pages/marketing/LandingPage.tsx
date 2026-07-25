@@ -281,7 +281,15 @@ function DemoVideo(): React.JSX.Element | null {
   if (!available) return null;
 
   return (
-    <div className="mt-14">
+    <div className="mx-auto mt-16 max-w-4xl">
+      <div className="mb-6 text-center">
+        <p className="text-[11px] font-semibold uppercase tracking-[3px] text-[#ff6b00]">
+          Watch the 60-second walkthrough
+        </p>
+        <p className="mt-2 text-[15px] text-[#777777]">
+          See how a job moves from quote to shipped.
+        </p>
+      </div>
       <div className="mx-auto max-w-4xl overflow-hidden rounded-xl border border-[#222222] bg-[#141414]">
         <div className="flex items-center gap-2 border-b border-[#1a1a1a] bg-[#1a1a1a] px-3 py-2">
           <span className="h-1.5 w-1.5 rounded-full bg-[#ff5f57]" />
@@ -352,9 +360,6 @@ function ProductShowcase(): React.JSX.Element {
             />
           ))}
         </div>
-
-        {/* Optional demo video -- renders nothing if file is missing */}
-        <DemoVideo />
       </div>
       <ScreenshotLightbox screenshot={selectedScreenshot} onClose={closeScreenshot} />
     </section>
@@ -449,6 +454,9 @@ export function LandingPage(): React.JSX.Element {
 
           {/* Larger real product preview instead of a small mockup */}
           <HeroPreview />
+
+          {/* Product walkthrough -- renders nothing if the video is unavailable */}
+          <DemoVideo />
         </section>
 
         {/* AUDIENCE STRIP */}
