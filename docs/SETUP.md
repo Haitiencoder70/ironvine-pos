@@ -63,8 +63,11 @@ VITE_APP_DOMAIN=localhost
 ```bash
 cd backend
 
-# Push schema to your Neon database
-npx prisma db push
+# Create a migration when changing schema.prisma locally
+npm run db:migrate:dev -- --name <migration_name>
+
+# Apply the committed migration history (including on staging/production)
+npx prisma migrate deploy
 
 # Generate Prisma client
 npx prisma generate
@@ -72,6 +75,52 @@ npx prisma generate
 # Seed demo data (3 orgs + sample products, customers, orders)
 npm run db:seed
 ```
+
+Do not use `prisma db push` for shared, staging, or production databases. Create and review a forward-only migration for every schema change, commit the migration with `schema.prisma`, and use `prisma migrate deploy` to apply committed migrations. Production deployments require a current backup and a reviewed migration plan.
+
+### Verify migration history on a clean database
+
+Point `DATABASE_URL` at a new disposable PostgreSQL database, then run:
+
+Bash:
+
+```bash
+npx prisma migrate deploy
+npx prisma validate
+npx prisma generate
+npx prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --exit-code
+```
+
+PowerShell:
+
+```powershell
+npx prisma migrate diff --from-url "$env:DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --exit-code
+```
+
+The final diff must be empty.
+
+### One-time existing Neon reconciliation
+
+Migration `20260728000000_reconcile_schema_after_db_push` represents schema objects previously created with `db push`. Do not apply or resolve it against an existing Neon database until an operator has:
+
+1. Created a Neon backup or restore point.
+2. Run the read-only comparison for your shell:
+
+   Bash:
+
+   ```bash
+   npx prisma migrate diff --from-url "$DIRECT_URL" --to-schema-datamodel prisma/schema.prisma --exit-code
+   ```
+
+   PowerShell:
+
+   ```powershell
+   npx prisma migrate diff --from-url "$env:DIRECT_URL" --to-schema-datamodel prisma/schema.prisma --exit-code
+   ```
+
+3. Confirmed the comparison reports no difference.
+
+If it is an exact match, record the migration with `npx prisma migrate resolve --applied 20260728000000_reconcile_schema_after_db_push`. If any drift remains, do not resolve or blindly deploy; review the differences and prepare a state-specific plan.
 
 ## 4. Start dev servers
 
