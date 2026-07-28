@@ -1,9 +1,11 @@
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import { requireRole, clerkAuth } from '../middleware/auth';
+import { authorize } from '../middleware/authorize';
 import {
   getCurrent,
   update,
+  updateSubdomain,
   getUsage,
   getTeam,
   inviteUserHandler,
@@ -43,6 +45,7 @@ export const organizationRouter = Router();
 organizationRouter.get('/',      getCurrent);
 organizationRouter.get('/me',    getCurrent);   // alias used by frontend
 organizationRouter.patch('/',    requireRole(['org:admin', 'OWNER', 'ADMIN']), update);
+organizationRouter.patch('/subdomain', authorize('organization:manage'), updateSubdomain);
 organizationRouter.get('/usage', getUsage);
 
 // ── Team management ───────────────────────────────────────────────────────────

@@ -11,6 +11,7 @@ import { isStripeConfigured } from '../config/stripe';
 import { env } from '../config/env';
 import {
   updateOrganization,
+  updateOrganizationSubdomain,
   getOrganizationUsage,
 } from '../services/organizationService';
 import {
@@ -31,6 +32,10 @@ const updateOrgSchema = z.object({
   orderNumberPrefix: z.string().min(1).max(10).optional(),
   currency:         z.string().length(3).toUpperCase().optional(),
   timezone:         z.string().min(1).optional(),
+});
+
+const updateSubdomainSchema = z.object({
+  subdomain: z.string().min(3).max(63),
 });
 
 const inviteSchema = z.object({
@@ -92,6 +97,23 @@ export const update = async (req: Request, res: Response, next: NextFunction): P
       ...(secondaryColor !== undefined && { secondaryColor: secondaryColor === null ? undefined : secondaryColor }),
     };
     const updated = await updateOrganization(orgDbId, updateInput, authReq.auth.userId);
+    res.json({ data: updated });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const updateSubdomain = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const authReq = req as AuthenticatedRequest;
+    const parsed = updateSubdomainSchema.safeParse(req.body);
+    if (!parsed.success) return next(new AppError(400, parsed.error.message, 'VALIDATION_ERROR'));
+
+    const updated = await updateOrganizationSubdomain(
+      authReq.organizationDbId!,
+      parsed.data.subdomain,
+      authReq.dbUser!.id,
+    );
     res.json({ data: updated });
   } catch (err) {
     next(err);

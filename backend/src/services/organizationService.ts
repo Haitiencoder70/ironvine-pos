@@ -1,10 +1,12 @@
-import { Organization, User, SubscriptionPlan } from '@prisma/client';
+import { Organization, Prisma, User, SubscriptionPlan } from '@prisma/client';
 import Stripe from 'stripe';
 import { prisma } from '../lib/prisma';
 import { logger } from '../lib/logger';
 import { AppError } from '../middleware/errorHandler';
 import { env } from '../config/env';
 import { getPlanDbLimits, type PlanKey } from '../constants/plans';
+import { validateSubdomain } from '../constants/subdomains';
+import { cacheService } from './cacheService';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -42,6 +44,11 @@ export interface OrgUsageResult {
 export interface OrgWithOwner {
   organization: Organization;
   owner: User;
+}
+
+export interface SubdomainUpdateResult {
+  id: string;
+  subdomain: string;
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -217,6 +224,68 @@ export async function updateOrganization(
 
   logger.info('Organisation updated', { orgId: orgDbId });
   return updated;
+}
+
+// ─── updateOrganizationSubdomain ────────────────────────────────────────────
+
+export async function updateOrganizationSubdomain(
+  orgDbId: string,
+  subdomain: string,
+  performedBy: string,
+): Promise<SubdomainUpdateResult> {
+  validateSubdomain(subdomain);
+
+  try {
+    const updated = await prisma.$transaction(async (tx) => {
+      const existing = await tx.organization.findUnique({
+        where: { id: orgDbId },
+        select: { id: true, name: true, subdomain: true },
+      });
+      if (!existing) throw new AppError(404, 'Organisation not found.', 'ORG_NOT_FOUND');
+
+      if (existing.subdomain === subdomain) {
+        return { id: existing.id, subdomain: existing.subdomain };
+      }
+
+      const conflict = await tx.organization.findUnique({
+        where: { subdomain },
+        select: { id: true },
+      });
+      if (conflict && conflict.id !== orgDbId) {
+        throw new AppError(409, 'This subdomain is already in use.', 'SUBDOMAIN_TAKEN');
+      }
+
+      const organization = await tx.organization.update({
+        where: { id: orgDbId },
+        data: { subdomain },
+        select: { id: true, subdomain: true },
+      });
+
+      await tx.activityLog.create({
+        data: {
+          action: 'UPDATED',
+          entityType: 'Organization',
+          entityId: orgDbId,
+          entityLabel: existing.name,
+          description: `Organisation subdomain changed from "${existing.subdomain}" to "${subdomain}"`,
+          metadata: { previousSubdomain: existing.subdomain, subdomain },
+          performedBy,
+          organizationId: orgDbId,
+        },
+      });
+
+      return organization;
+    });
+
+    await cacheService.invalidateOrganization(orgDbId);
+    logger.info('Organisation subdomain updated', { orgId: orgDbId, subdomain });
+    return updated;
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+      throw new AppError(409, 'This subdomain is already in use.', 'SUBDOMAIN_TAKEN');
+    }
+    throw error;
+  }
 }
 
 // ─── getOrganizationUsage ─────────────────────────────────────────────────────

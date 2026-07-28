@@ -7,6 +7,7 @@ export type Permission =
   | 'pos:view' | 'pos:create' | 'pos:approve'
   | 'users:view' | 'users:invite' | 'users:edit' | 'users:remove'
   | 'settings:view' | 'settings:edit'
+  | 'organization:manage'
   | 'billing:view' | 'billing:edit'
   | 'reports:view' | 'reports:export'
   | 'products:view' | 'products:create' | 'products:edit' | 'products:delete'
@@ -38,6 +39,7 @@ export const PERMISSIONS: Record<Permission, UserRole[]> = {
   'users:remove':     ['OWNER'],
   'settings:view':    ['OWNER', 'ADMIN'],
   'settings:edit':    ['OWNER', 'ADMIN'],
+  'organization:manage': ['OWNER'],
   'billing:view':     ['OWNER'],
   'billing:edit':     ['OWNER'],
   'reports:view':     ['OWNER', 'ADMIN', 'MANAGER'],
@@ -52,13 +54,15 @@ export const PERMISSIONS: Record<Permission, UserRole[]> = {
   'catalog:search':   ['OWNER', 'ADMIN', 'MANAGER', 'STAFF', 'VIEWER'],
 };
 
+const NON_DELEGABLE_PERMISSIONS = new Set<Permission>(['organization:manage']);
+
 export function hasPermission(
   role: UserRole,
   customPermissions: Record<string, boolean> | null | undefined,
   permission: Permission,
 ): boolean {
-  // Custom permission overrides take precedence
-  if (customPermissions && permission in customPermissions) {
+  // Custom permission overrides take precedence except for owner-only controls.
+  if (!NON_DELEGABLE_PERMISSIONS.has(permission) && customPermissions && permission in customPermissions) {
     return customPermissions[permission] === true;
   }
   return PERMISSIONS[permission].includes(role);
