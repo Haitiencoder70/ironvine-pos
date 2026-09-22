@@ -112,6 +112,21 @@ export async function mutationReplay(req: Request, res: Response, next: NextFunc
     }
     if (Buffer.isBuffer(storedBody)) storedBody = storedBody.toString('utf8');
 
+    const errorCode = typeof storedBody === 'object' && storedBody !== null && 'code' in storedBody
+      ? (storedBody as { code?: unknown }).code : undefined;
+    if (statusCode === 402 && ['PLAN_LIMIT_REACHED', 'TRIAL_EXPIRED', 'SUBSCRIPTION_INACTIVE'].includes(String(errorCode))) {
+      // These checks reject before the business transaction commits. Keep the
+      // original device request retryable after the organization restores access.
+      void prisma.mutationReceipt.delete({ where: { id: receipt.id } })
+        .then(() => { originalSend(body); })
+        .catch((error: unknown) => {
+          logger.error('Failed to release rejected mutation key', { error, receiptId: receipt.id });
+          res.status(503);
+          originalSend(JSON.stringify({ error: 'The mutation outcome could not be confirmed.', code: 'MUTATION_OUTCOME_UNKNOWN' }));
+        });
+      return res;
+    }
+
     if (statusCode >= 500) {
       originalSend(body);
       return res;

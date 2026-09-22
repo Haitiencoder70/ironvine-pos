@@ -94,3 +94,40 @@ it('records a POS sale once across a repeated HTTP request with the same key', a
   expect(second.body.data.id).toBe(first.body.data.id);
   expect(await testPrisma.order.count({ where: { organizationId: org.id } })).toBe(before + 1);
 });
+
+it('allows a queued sale to retry after a trial is restored without consuming its key on the 402', async () => {
+  const product = await createProduct(org);
+  const key = randomUUID();
+  const body = { items: [{ productId: product.id, quantity: 1, unitPrice: Number(product.basePrice) }],
+    paymentMethod: 'CASH', amountTendered: 200, discount: { type: 'FLAT', value: 0 } };
+  await testPrisma.organization.update({ where: { id: org.id }, data: { trialEndsAt: new Date('2000-01-01') } });
+  try {
+    const blocked = await request(app).post('/api/pos/sale').set('Host', HOST).set('Idempotency-Key', key).send(body);
+    expect(blocked.status).toBe(402);
+    expect(await testPrisma.mutationReceipt.count({ where: { requestKey: key } })).toBe(0);
+    await testPrisma.organization.update({ where: { id: org.id }, data: { trialEndsAt: new Date(Date.now() + 86_400_000) } });
+    const retried = await request(app).post('/api/pos/sale').set('Host', HOST).set('Idempotency-Key', key).send(body);
+    expect(retried.status).toBe(201);
+  } finally {
+    await testPrisma.organization.update({ where: { id: org.id }, data: { trialEndsAt: new Date(Date.now() + 86_400_000) } });
+  }
+});
+
+it('releases a queued sale key when the monthly order quota blocks it', async () => {
+  const product = await createProduct(org);
+  const key = randomUUID();
+  const body = { items: [{ productId: product.id, quantity: 1, unitPrice: Number(product.basePrice) }],
+    paymentMethod: 'CASH', amountTendered: 200, discount: { type: 'FLAT', value: 0 } };
+  const current = await testPrisma.order.count({ where: { organizationId: org.id } });
+  await testPrisma.organization.update({ where: { id: org.id }, data: { maxOrders: current } });
+  try {
+    const blocked = await request(app).post('/api/pos/sale').set('Host', HOST).set('Idempotency-Key', key).send(body);
+    expect(blocked.status).toBe(402);
+    expect(await testPrisma.mutationReceipt.count({ where: { requestKey: key } })).toBe(0);
+    await testPrisma.organization.update({ where: { id: org.id }, data: { maxOrders: current + 1 } });
+    const retried = await request(app).post('/api/pos/sale').set('Host', HOST).set('Idempotency-Key', key).send(body);
+    expect(retried.status).toBe(201);
+  } finally {
+    await testPrisma.organization.update({ where: { id: org.id }, data: { maxOrders: 100 } });
+  }
+});

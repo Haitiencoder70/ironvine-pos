@@ -227,8 +227,8 @@ app.use('/api/organizations', organizationsRouter);
 app.use('/api', requireAuth);
 app.use('/api', injectTenant);
 app.use('/api', requireActiveMembership);
-app.use('/api', mutationReplay);
 app.use('/api', checkSubscriptionWriteAccess);
+app.use('/api', mutationReplay);
 app.use('/api', orgRateLimiter);
 app.use('/api', requestTimer);
 
