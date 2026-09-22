@@ -21,3 +21,11 @@ test('expired tracking link gives a clear mobile recovery message', async ({ pag
   await expect(page.getByText('Ask the shop for a new tracking link.')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false);
 });
+
+test('public status page reports only health that the server checked', async ({ page }) => {
+  await page.route('**/api/health', route => route.fulfill({ json: { database: 'healthy', redis: 'degraded', timestamp: Date.now(), uptime: 25 } }));
+  await page.goto('/status');
+  await expect(page.getByRole('status')).toHaveText('Service available');
+  await expect(page.getByText('degraded')).toBeVisible();
+  await expect(page.getByText('Payment, email, authentication, and object storage are not covered by this check.')).toBeVisible();
+});

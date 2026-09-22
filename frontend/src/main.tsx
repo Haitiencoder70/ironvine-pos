@@ -22,6 +22,7 @@ import { queryClient } from './lib/queryClient';
 import { AuthSync } from './components/auth/AuthSync';
 import { IntercomWidget } from './components/support/IntercomWidget';
 import { OrderTrackingPage } from './pages/public/OrderTrackingPage';
+import { StatusPage } from './pages/public/StatusPage';
 import './index.css';
 
 const PUBLISHABLE_KEY = import.meta.env['VITE_CLERK_PUBLISHABLE_KEY'] as string | undefined;
@@ -35,10 +36,13 @@ const rootElement = document.getElementById('root');
 if (!rootElement) throw new Error('Root element not found');
 
 const root = ReactDOM.createRoot(rootElement);
-const publicTrackingRoute = /^\/track\/[^/]+\/?$/.test(window.location.pathname);
-if (publicTrackingRoute) {
-  const trackingRouter = createBrowserRouter([{ path: '/track/:token', element: <OrderTrackingPage /> }]);
-  root.render(<RouterProvider router={trackingRouter} />);
+const publicUtilityRoute = /^\/track\/[^/]+\/?$/.test(window.location.pathname) || /^\/status\/?$/.test(window.location.pathname);
+if (publicUtilityRoute) {
+  const utilityRouter = createBrowserRouter([
+    { path: '/track/:token', element: <OrderTrackingPage /> },
+    { path: '/status', element: <StatusPage /> },
+  ]);
+  root.render(<RouterProvider router={utilityRouter} />);
 } else {
   if (!PUBLISHABLE_KEY) throw new Error('Missing VITE_CLERK_PUBLISHABLE_KEY environment variable');
   root.render(
