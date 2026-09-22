@@ -8,7 +8,6 @@ import { Modal } from '../ui/Modal';
 import { TouchButton } from '../ui/TouchButton';
 import { TouchInput } from '../ui/TouchInput';
 import { useCreateShipment } from '../../hooks/useShipments';
-import { useUpdateOrderStatus } from '../../hooks/useOrders';
 import type { Order, ShipmentCarrier } from '../../types';
 
 // ─── Schema ───────────────────────────────────────────────────────────────────
@@ -49,7 +48,6 @@ export interface CreateShipmentModalProps {
 
 export function CreateShipmentModal({ open, onClose, order }: CreateShipmentModalProps) {
   const createShipment = useCreateShipment();
-  const updateOrder = useUpdateOrderStatus();
 
   const {
     register,
@@ -92,15 +90,6 @@ export function CreateShipmentModal({ open, onClose, order }: CreateShipmentModa
         estimatedDelivery: data.estimatedDelivery ? new Date(data.estimatedDelivery).toISOString() : undefined,
         sendTrackingEmail: shouldSendTrackingEmail,
       });
-      // 2. Automatically advance the order workflow to SHIPPED or similar if acceptable, 
-      // The prompt asks for DELIVERED -> COMPLETED prompt, but making it LABEL_CREATED / SHIPPED could be done natively.
-      // Usually, just creating the dispatch moves the workflow step down.
-      await updateOrder.mutateAsync({ 
-        id: order.id, 
-        newStatus: 'SHIPPED', 
-        notes: `Shipment Manifest Generated via ${data.carrier}` 
-      });
-
       onClose();
     } catch {
       // toast handles the error visually

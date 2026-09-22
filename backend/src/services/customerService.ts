@@ -2,6 +2,7 @@ import { Prisma, Customer } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { logger } from '../lib/logger';
 import { AppError } from '../middleware/errorHandler';
+import { assertResourceCapacity } from '../middleware/usage';
 import type { PaginatedResult, PaginationInput } from '../types/services';
 
 
@@ -62,6 +63,7 @@ export async function createCustomer(input: CreateCustomerInput): Promise<Custom
   }
 
   const customer = await prisma.$transaction(async (tx) => {
+    await assertResourceCapacity(tx, organizationId, 'customers');
     const created = await tx.customer.create({
       data: {
         organizationId,

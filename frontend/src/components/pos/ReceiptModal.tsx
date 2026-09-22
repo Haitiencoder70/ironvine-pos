@@ -18,7 +18,8 @@ export function ReceiptModal({ sale, changeDue, onClose }: ReceiptModalProps): R
     (sum, item) => sum + item.unitPrice * item.quantity,
     0,
   );
-  const taxCalc = sale.total - subtotalCalc;
+  const taxCalc = sale.taxAmount ?? 0;
+  const recordedChange = sale.changeDue ?? changeDue;
 
   const handlePrint = (): void => {
     alert('Receipt printing: connect your ESC/POS printer via WebUSB to enable hardware printing.');
@@ -85,6 +86,8 @@ export function ReceiptModal({ sale, changeDue, onClose }: ReceiptModalProps): R
                 <span>${taxCalc.toFixed(2)}</span>
               </div>
             )}
+            {!!sale.discountAmount && <div className="flex justify-between text-sm text-gray-500"><span>Discount</span><span>-${sale.discountAmount.toFixed(2)}</span></div>}
+            {!!sale.shippingAmount && <div className="flex justify-between text-sm text-gray-500"><span>Shipping</span><span>${sale.shippingAmount.toFixed(2)}</span></div>}
             <div className="flex justify-between text-base font-bold text-gray-900 pt-1 border-t border-gray-100">
               <span>Total</span>
               <span>${sale.total.toFixed(2)}</span>
@@ -99,10 +102,10 @@ export function ReceiptModal({ sale, changeDue, onClose }: ReceiptModalProps): R
                 {PAYMENT_LABELS[sale.paymentMethod] ?? sale.paymentMethod}
               </span>
             </div>
-            {changeDue !== undefined && changeDue > 0 && (
+            {recordedChange !== undefined && recordedChange > 0 && (
               <div className="flex justify-between text-sm">
                 <span className="text-gray-500">Change Due</span>
-                <span className="font-bold text-green-600">${changeDue.toFixed(2)}</span>
+                <span className="font-bold text-green-600">${recordedChange.toFixed(2)}</span>
               </div>
             )}
           </div>

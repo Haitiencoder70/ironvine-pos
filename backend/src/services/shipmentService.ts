@@ -50,7 +50,7 @@ export interface CreateShipmentInput {
   performedBy: string;
 }
 
-export async function createShipment(input: CreateShipmentInput): Promise<Shipment> {
+export async function createShipment(input: CreateShipmentInput): Promise<Shipment & { notificationWarning?: string }> {
   const {
     organizationId,
     orderId,
@@ -107,6 +107,8 @@ export async function createShipment(input: CreateShipmentInput): Promise<Shipme
   }
 
   const shipment = await prisma.$transaction(async (tx) => {
+    const claimed = await tx.order.updateMany({ where: { id: orderId, organizationId, status: 'READY_TO_SHIP' }, data: { status: 'SHIPPED' } });
+    if (claimed.count !== 1) throw new AppError(409, 'This order is already being shipped.', 'ORDER_ALREADY_SHIPPED');
     const customerCharge = new Prisma.Decimal(customerShippingCharge ?? 0);
 
     const created = await tx.shipment.create({
@@ -166,6 +168,11 @@ export async function createShipment(input: CreateShipmentInput): Promise<Shipme
       },
     });
 
+    await tx.orderStatusHistory.create({ data: {
+      orderId, fromStatus: 'READY_TO_SHIP', toStatus: 'SHIPPED',
+      changedBy: performedBy, notes: `Shipment manifest generated via ${carrier}`, organizationId,
+    } });
+
     return created;
   });
 
@@ -173,16 +180,21 @@ export async function createShipment(input: CreateShipmentInput): Promise<Shipme
 
   if (sendTrackingEmail) {
     const emailTrackingNumber = trackingNumber ?? '';
-    await sendShipmentTrackingEmail({
-      organizationId,
-      customerEmail: order.customer?.email ?? '',
-      customerName: customerDisplayName(order.customer),
-      orderNumber: order.orderNumber,
-      carrier,
-      trackingNumber: emailTrackingNumber,
-      trackingUrl: buildTrackingUrl(carrier, emailTrackingNumber),
-      estimatedDelivery,
-    });
+    try {
+      await sendShipmentTrackingEmail({
+        organizationId,
+        customerEmail: order.customer?.email ?? '',
+        customerName: customerDisplayName(order.customer),
+        orderNumber: order.orderNumber,
+        carrier,
+        trackingNumber: emailTrackingNumber,
+        trackingUrl: buildTrackingUrl(carrier, emailTrackingNumber),
+        estimatedDelivery,
+      });
+    } catch (error) {
+      logger.error('Shipment created but tracking email failed', { shipmentId: shipment.id, organizationId, error });
+      return { ...shipment, notificationWarning: 'Shipment created, but the tracking email could not be sent. Retry it from the shipment page.' };
+    }
   }
 
   return shipment;
@@ -199,10 +211,11 @@ export interface UpdateShipmentStatusInput {
   notes?: string;
   location?: string;
   performedBy: string;
+  completeOrderOnDelivery?: boolean;
 }
 
 export async function updateShipmentStatus(input: UpdateShipmentStatusInput): Promise<Shipment> {
-  const { organizationId, shipmentId, newStatus, trackingNumber, estimatedDelivery, notes, location, performedBy } =
+  const { organizationId, shipmentId, newStatus, trackingNumber, estimatedDelivery, notes, location, performedBy, completeOrderOnDelivery } =
     input;
 
   const shipment = await prisma.shipment.findUnique({
@@ -269,14 +282,14 @@ export async function updateShipmentStatus(input: UpdateShipmentStatusInput): Pr
       if (order?.status === 'SHIPPED') {
         await tx.order.update({
           where: { id: shipment.orderId },
-          data: { status: 'DELIVERED' },
+          data: { status: completeOrderOnDelivery ? 'COMPLETED' : 'DELIVERED' },
         });
 
         await tx.orderStatusHistory.create({
           data: {
             orderId: shipment.orderId,
             fromStatus: 'SHIPPED',
-            toStatus: 'DELIVERED',
+            toStatus: completeOrderOnDelivery ? 'COMPLETED' : 'DELIVERED',
             changedBy: performedBy,
             notes: `Shipment delivered`,
             organizationId,
@@ -317,7 +330,8 @@ export async function updateShipmentStatus(input: UpdateShipmentStatusInput): Pr
   // Send Notifications outside transaction
   if ((newStatus === 'IN_TRANSIT' || newStatus === 'LABEL_CREATED') && shipment.trackingNumber && shipment.order?.customer?.phone) {
     const url = `https://www.google.com/search?q=${shipment.trackingNumber}`; // Mock tracking URL provider
-    void sendShipmentTrackingSMS(organizationId, shipment.order.customer.phone, shipment.order.orderNumber, url);
+    void sendShipmentTrackingSMS(organizationId, shipment.order.customer.phone, shipment.order.orderNumber, url)
+      .catch(error => logger.error('Shipment tracking SMS failed', { shipmentId, organizationId, error }));
   }
 
   logger.info('Shipment status updated', { shipmentId, from: shipment.status, to: newStatus });

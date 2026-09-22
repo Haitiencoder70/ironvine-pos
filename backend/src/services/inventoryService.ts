@@ -173,6 +173,14 @@ export async function reserveMaterials(input: ReserveMaterialsInput): Promise<In
   }
 
   return prisma.$transaction(async (tx) => {
+    if (orderId) {
+      const [order] = await tx.$queryRaw<Array<{ status: string }>>`
+        SELECT status::text FROM orders WHERE id = ${orderId} AND "organizationId" = ${organizationId} FOR UPDATE
+      `;
+      if (!order || ['CANCELLED', 'COMPLETED'].includes(order.status)) {
+        throw new AppError(409, 'Materials cannot be reserved for this order.', 'ORDER_NOT_RESERVABLE');
+      }
+    }
     // Lock the row to prevent concurrent over-reservation
     const rows = await tx.$queryRaw<
       Array<{ id: string; organizationId: string; quantityOnHand: number; quantityReserved: number; name: string }>

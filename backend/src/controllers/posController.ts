@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { AuthenticatedRequest } from '../types';
 import { AppError } from '../middleware/errorHandler';
+import { hasPermission } from '../config/permissions';
 import { getProducts, completeSale, getSaleHistory } from '../services/posService';
 
 // ─── Validators ───────────────────────────────────────────────────────────────
@@ -28,6 +29,9 @@ const completeSaleBodySchema = z.object({
     value: z.number().nonnegative(),
   }),
   shippingAmount: z.number().nonnegative().max(10_000).optional(),
+  paymentReference: z.string().trim().min(1).max(120).optional(),
+  cardAmount: z.number().nonnegative().optional(),
+  priceOverride: z.boolean().optional(),
 });
 
 const getSaleHistoryQuerySchema = z.object({
@@ -91,9 +95,12 @@ export const completeSaleHandler = async (
       amountTendered: parsed.data.amountTendered,
       discount: parsed.data.discount,
       shippingAmount: parsed.data.shippingAmount,
+      paymentReference: parsed.data.paymentReference,
+      cardAmount: parsed.data.cardAmount,
+      allowPriceOverride: parsed.data.priceOverride === true && !!authReq.dbUser && hasPermission(authReq.dbUser.role, authReq.dbUser.customPermissions, 'pos:approve'),
     });
 
-    res.status(201).json({ data: result });
+    res.status(201).json({ data: { ...result.order, paymentMethod: parsed.data.paymentMethod, changeDue: result.changeDue, orderItems: result.order.items.map(item => ({ name: item.productType, quantity: item.quantity, unitPrice: item.unitPrice })) } });
   } catch (err) {
     next(err);
   }

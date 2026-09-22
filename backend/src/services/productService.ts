@@ -302,8 +302,14 @@ export async function updateProduct(
     await validateTemplateInventoryItems(prisma, organizationId, materialTemplates);
   }
 
+  if (categoryId !== undefined) {
+    const category = await prisma.productCategory.findFirst({ where: { id: categoryId, organizationId } });
+    if (!category) throw new AppError(404, 'Category not found');
+  }
+
+  return prisma.$transaction(async tx => {
   if (materialTemplates) {
-    await prisma.productMaterialTemplate.deleteMany({ where: { productId, organizationId } });
+    await tx.productMaterialTemplate.deleteMany({ where: { productId, organizationId } });
     updateData.materialTemplates = {
       create: materialTemplates.map((t) => ({
         ...t,
@@ -315,7 +321,7 @@ export async function updateProduct(
     };
   }
 
-  return prisma.product.update({
+  return tx.product.update({
     where: { id: productId },
     data: updateData,
     include: {
@@ -323,6 +329,7 @@ export async function updateProduct(
       addOns: { where: { isActive: true } },
       materialTemplates: true,
     },
+  });
   });
 }
 
@@ -482,6 +489,10 @@ export async function updateProductAddOn(
     where: { id: addOnId, organizationId },
   });
   if (!existing) throw new AppError(404, 'Add-on not found');
+
+  if (data.productId && !(await prisma.product.findFirst({ where: { id: data.productId, organizationId } }))) {
+    throw new AppError(404, 'Product not found');
+  }
 
   return prisma.productAddOn.update({
     where: { id: addOnId },

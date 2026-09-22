@@ -5,6 +5,7 @@ import { logger } from '../lib/logger';
 import { AppError } from '../middleware/errorHandler';
 import { generatePONumber, generateSKU } from '../utils/generators';
 import { receiveStock } from './inventoryService';
+import { assertResourceCapacity } from '../middleware/usage';
 import type { CreatePOInput, ReceivePOInput } from '../types/services';
 
 function inferInventoryCategory(description: string): InventoryCategory {
@@ -54,6 +55,7 @@ async function resolveInventoryItemForPOItem(
     return existing.id;
   }
 
+  await assertResourceCapacity(tx, params.organizationId, 'inventoryItems');
   const created = await tx.inventoryItem.create({
     data: {
       sku: generateSKU(category),
@@ -141,6 +143,10 @@ export async function createPOForOrder(input: CreatePOInput): Promise<PurchaseOr
   const total = subtotal;
 
   const po = await prisma.$transaction(async (tx) => {
+    const stockIds = [...new Set(items.flatMap(item => item.inventoryItemId ? [item.inventoryItemId] : []))];
+    if (stockIds.length && await tx.inventoryItem.count({ where: { id: { in: stockIds }, organizationId } }) !== stockIds.length) {
+      throw new AppError(404, 'Inventory item not found', 'INVENTORY_NOT_FOUND');
+    }
     const created = await tx.purchaseOrder.create({
       data: {
         poNumber,
@@ -227,6 +233,9 @@ export async function receivePOItems(input: ReceivePOInput): Promise<{
   orderStatusUpdated: boolean;
 }> {
   const { organizationId, purchaseOrderId, receivedBy, notes, items } = input;
+  if (new Set(items.map(item => item.purchaseOrderItemId)).size !== items.length) {
+    throw new AppError(400, 'Each PO line can appear only once per receipt', 'DUPLICATE_PO_ITEM');
+  }
 
   const po = await prisma.purchaseOrder.findUnique({
     where: { id: purchaseOrderId },

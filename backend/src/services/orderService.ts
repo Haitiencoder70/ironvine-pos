@@ -5,6 +5,8 @@ import { emitToOrg } from '../lib/socket';
 import { getCurrentOrganizationId } from '../utils/tenantContext';
 import { AppError } from '../middleware/errorHandler';
 import { generateOrderNumber } from '../utils/generators';
+import { calculateSaleAmounts, currency } from '../utils/money';
+import { assertResourceCapacity } from '../middleware/usage';
 import { sendOrderStatusEmail, sendOrderReadySMS } from './notificationService';
 import type {
   CreateOrderInput,
@@ -85,8 +87,6 @@ export async function createOrder(input: CreateOrderInput): Promise<Order & { it
   const orderNumber = await generateOrderNumber(organizationId, orderNumberPrefix);
 
   // Calculate totals
-  const subtotal = items.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0);
-  const customerShipping = Math.max(0, shippingAmount);
 
   const org = await prisma.organization.findUnique({
     where: { id: organizationId },
@@ -94,10 +94,10 @@ export async function createOrder(input: CreateOrderInput): Promise<Order & { it
   });
 
   const taxRate = org?.taxRate ? Number(org.taxRate) : 0;
-  const taxAmount = subtotal * taxRate;
-  const total = subtotal + taxAmount + customerShipping;
+  const { subtotal, taxAmount, total, shippingAmount: customerShipping } = calculateSaleAmounts(items, { type: 'FLAT', value: 0 }, taxRate, shippingAmount);
 
   const order = await prisma.$transaction(async (tx) => {
+    await assertResourceCapacity(tx, organizationId, 'orders');
     // Validate all required-material inventory links belong to this org
     const matInventoryIds = items
       .flatMap(i => i.requiredMaterials ?? [])
@@ -108,7 +108,7 @@ export async function createOrder(input: CreateOrderInput): Promise<Order & { it
       const count = await tx.inventoryItem.count({
         where: { id: { in: matInventoryIds }, organizationId },
       });
-      if (count !== matInventoryIds.length) {
+      if (count !== new Set(matInventoryIds).size) {
         throw new AppError(400, 'One or more inventory items not found', 'INVALID_INVENTORY_ITEM');
       }
     }
@@ -134,8 +134,8 @@ export async function createOrder(input: CreateOrderInput): Promise<Order & { it
             productType: item.productType,
             attributes: item.attributes ?? {},
             quantity: item.quantity,
-            unitPrice: item.unitPrice,
-            lineTotal: item.quantity * item.unitPrice,
+            unitPrice: currency(item.unitPrice),
+            lineTotal: currency(new Prisma.Decimal(currency(item.unitPrice)).times(item.quantity)),
             printMethod: item.printMethod,
             printLocations: item.printLocations ?? [],
             description: item.description,
@@ -355,19 +355,28 @@ export async function updateOrderStatus(input: UpdateOrderStatusInput): Promise<
         });
       }
 
-      const reservedItems = await tx.$queryRaw<
+      const reservationIds = await tx.$queryRaw<Array<{ inventoryItemId: string }>>`
+        SELECT DISTINCT sm."inventoryItemId"
+        FROM stock_movements sm
+        WHERE sm."orderId" = ${orderId}
+          AND sm."organizationId" = ${organizationId}
+          AND sm.type IN ('RESERVED'::"StockMovementType", 'UNRESERVED'::"StockMovementType")
+      `;
+
+      const ids = reservationIds.map(row => row.inventoryItemId).sort();
+      if (ids.length) await tx.$queryRaw`SELECT id FROM inventory_items WHERE id IN (${Prisma.join(ids)}) AND "organizationId" = ${organizationId} ORDER BY id FOR UPDATE`;
+      const reservedItems = ids.length ? await tx.$queryRaw<
         Array<{ inventoryItemId: string; totalReserved: bigint; currentReserved: number }>
       >`
         SELECT sm."inventoryItemId",
-               SUM(sm.quantity) as "totalReserved",
-               ii."quantityReserved" as "currentReserved"
-        FROM stock_movements sm
-        JOIN inventory_items ii ON ii.id = sm."inventoryItemId"
-        WHERE sm."orderId" = ${orderId}
-          AND sm."organizationId" = ${organizationId}
-          AND sm.type = 'RESERVED'::"StockMovementType"
+          SUM(CASE WHEN sm.type = 'RESERVED'::"StockMovementType" THEN sm.quantity ELSE -sm.quantity END) AS "totalReserved",
+          ii."quantityReserved" AS "currentReserved"
+        FROM stock_movements sm JOIN inventory_items ii ON ii.id = sm."inventoryItemId"
+        WHERE sm."orderId" = ${orderId} AND sm."organizationId" = ${organizationId}
+          AND sm.type IN ('RESERVED'::"StockMovementType", 'UNRESERVED'::"StockMovementType")
         GROUP BY sm."inventoryItemId", ii."quantityReserved"
-      `;
+        HAVING SUM(CASE WHEN sm.type = 'RESERVED'::"StockMovementType" THEN sm.quantity ELSE -sm.quantity END) > 0
+      ` : [];
 
       for (const reserved of reservedItems) {
         const toUnreserve = Math.min(Number(reserved.totalReserved), reserved.currentReserved);
@@ -534,6 +543,7 @@ export interface UpdateOrderInput {
   designNotes?: string;
   designFiles?: string[];
   discount?: number;
+  shippingAmount?: number;
   performedBy: string;
 }
 
@@ -550,9 +560,20 @@ export async function updateOrder(input: UpdateOrderInput): Promise<Order> {
   }
 
   const updated = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM orders WHERE id = ${orderId} AND "organizationId" = ${organizationId} FOR UPDATE`;
+    const current = await tx.order.findFirstOrThrow({ where: { id: orderId, organizationId } });
+    let amounts: { taxAmount: number; total: number; discount: number; shippingAmount: number } | undefined;
+    if (updates.discount !== undefined || updates.shippingAmount !== undefined) {
+      if (TERMINAL_STATUSES.includes(current.status)) throw new AppError(400, 'Completed or cancelled order amounts cannot be edited', 'ORDER_FINALIZED');
+      const taxable = Number(current.subtotal) - Number(current.discount);
+      const org = await tx.organization.findUniqueOrThrow({ where: { id: organizationId }, select: { taxRate: true } });
+      const rate = taxable > 0 ? Number(current.taxAmount) / taxable : Number(org.taxRate);
+      const next = calculateSaleAmounts([{ quantity: 1, unitPrice: Number(current.subtotal) }], { type: 'FLAT', value: updates.discount ?? Number(current.discount) }, rate, updates.shippingAmount ?? Number(current.shippingAmount));
+      amounts = { taxAmount: next.taxAmount, total: next.total, discount: next.discountAmount, shippingAmount: next.shippingAmount };
+    }
     const result = await tx.order.update({
       where: { id: orderId },
-      data: updates,
+      data: { ...updates, ...amounts },
     });
 
     await tx.activityLog.create({
@@ -602,27 +623,23 @@ export async function useMaterials(input: UseMaterialsInput): Promise<void> {
   }
 
   await prisma.$transaction(async (tx) => {
-    for (const mat of materials) {
+    await tx.$queryRaw`SELECT id FROM orders WHERE id = ${orderId} AND "organizationId" = ${organizationId} FOR UPDATE`;
+    const currentOrder = await tx.order.findFirstOrThrow({ where: { id: orderId, organizationId } });
+    if (currentOrder.status !== 'IN_PRODUCTION') throw new AppError(400, 'Order is no longer in production', 'INVALID_ORDER_STATUS');
+    for (const mat of [...materials].sort((a, b) => a.inventoryItemId.localeCompare(b.inventoryItemId))) {
       if (mat.quantityUsed <= 0) {
         throw new AppError(400, 'Material quantity used must be positive', 'INVALID_QUANTITY');
       }
 
-      const item = await tx.inventoryItem.findUnique({
-        where: { id: mat.inventoryItemId },
-        select: {
-          id: true,
-          organizationId: true,
-          quantityOnHand: true,
-          quantityReserved: true,
-          name: true,
-        },
-      });
+      const [item] = await tx.$queryRaw<Array<{ id: string; organizationId: string; quantityOnHand: number; quantityReserved: number; name: string }>>`SELECT id, "organizationId", "quantityOnHand", "quantityReserved", name FROM inventory_items WHERE id = ${mat.inventoryItemId} AND "organizationId" = ${organizationId} FOR UPDATE`;
 
       if (!item || item.organizationId !== organizationId) {
         throw new AppError(404, `Inventory item ${mat.inventoryItemId} not found`, 'INVENTORY_NOT_FOUND');
       }
 
-      const available = item.quantityOnHand - item.quantityReserved;
+      const reservations = await tx.stockMovement.groupBy({ by: ['type'], where: { organizationId, inventoryItemId: mat.inventoryItemId, orderId, type: { in: ['RESERVED', 'UNRESERVED'] } }, _sum: { quantity: true } });
+      const ownReserved = Math.max(0, reservations.reduce((sum, row) => sum + (row.type === 'RESERVED' ? 1 : -1) * (row._sum.quantity ?? 0), 0));
+      const available = item.quantityOnHand - item.quantityReserved + Math.min(ownReserved, item.quantityReserved);
       if (available < mat.quantityUsed) {
         throw new AppError(
           400,
@@ -631,7 +648,7 @@ export async function useMaterials(input: UseMaterialsInput): Promise<void> {
         );
       }
 
-      const reservedToDeduct = Math.min(mat.quantityUsed, item.quantityReserved);
+      const reservedToDeduct = Math.min(mat.quantityUsed, item.quantityReserved, ownReserved);
 
       await tx.inventoryItem.update({
         where: { id: mat.inventoryItemId },
@@ -651,6 +668,8 @@ export async function useMaterials(input: UseMaterialsInput): Promise<void> {
           organizationId,
         },
       });
+
+      if (reservedToDeduct > 0) await tx.stockMovement.create({ data: { organizationId, orderId, inventoryItemId: mat.inventoryItemId, type: 'UNRESERVED', quantity: reservedToDeduct, reason: 'Reservation consumed in production' } });
 
       await tx.materialUsage.create({
         data: {

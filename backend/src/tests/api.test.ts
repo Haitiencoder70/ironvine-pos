@@ -1,8 +1,9 @@
 import request from 'supertest';
+import { randomUUID } from 'node:crypto';
 import { app } from './helpers/app';
 import { testPrisma } from './helpers/db';
 import { truncateAll } from './helpers/truncate';
-import { createOrg, createUser } from './helpers/factories';
+import { createOrg, createProduct, createUser } from './helpers/factories';
 
 const mockGetAuth = jest.fn();
 jest.mock('@clerk/express', () => ({
@@ -42,7 +43,7 @@ const GET_ROUTES = [
   '/api/vendors',
   '/api/purchase-orders',
   '/api/shipments',
-  '/api/dashboard',
+  '/api/dashboard/stats',
 ];
 
 describe('GET routes return 200 for authenticated owner', () => {
@@ -78,4 +79,18 @@ describe('Unauthenticated requests to protected routes', () => {
     const res = await request(app).get('/api/orders').set('Host', HOST);
     expect(res.status).toBe(401);
   });
+});
+
+it('records a POS sale once across a repeated HTTP request with the same key', async () => {
+  const product = await createProduct(org);
+  const key = randomUUID();
+  const body = { items: [{ productId: product.id, quantity: 1, unitPrice: Number(product.basePrice) }],
+    paymentMethod: 'CASH', amountTendered: 200, discount: { type: 'FLAT', value: 0 } };
+  const before = await testPrisma.order.count({ where: { organizationId: org.id } });
+  const first = await request(app).post('/api/pos/sale').set('Host', HOST).set('Idempotency-Key', key).send(body);
+  expect(first.status).toBe(201);
+  const second = await request(app).post('/api/pos/sale').set('Host', HOST).set('Idempotency-Key', key).send(body);
+  expect(second.status).toBe(201);
+  expect(second.body.data.id).toBe(first.body.data.id);
+  expect(await testPrisma.order.count({ where: { organizationId: org.id } })).toBe(before + 1);
 });

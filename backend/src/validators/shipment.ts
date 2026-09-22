@@ -34,6 +34,7 @@ export const createShipmentSchema = z.object({
 
 export const updateShipmentStatusSchema = z.object({
   newStatus: z.nativeEnum(ShipmentStatus),
+  completeOrderOnDelivery: z.boolean().optional(),
   trackingNumber: z
     .string()
     .regex(trackingNumberRegex, 'Enter a valid tracking number')

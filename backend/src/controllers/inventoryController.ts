@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
+import { assertResourceCapacity } from '../middleware/usage';
 import { AuthenticatedRequest } from '../types';
 import { prisma } from '../lib/prisma';
 import { InventoryCategory } from '@prisma/client';
@@ -52,13 +53,16 @@ export const create = async (req: Request, res: Response, next: NextFunction): P
 
     const resolvedSku = sku ?? generateSKU(category);
 
-    const item = await prisma.inventoryItem.create({
+    const item = await prisma.$transaction(async tx => {
+      await assertResourceCapacity(tx, orgDbId, 'inventoryItems');
+      return tx.inventoryItem.create({
       data: {
         ...rest,
         sku: resolvedSku,
         category,
         organizationId: orgDbId,
       },
+      });
     });
 
     void trackEvent(orgDbId, 'inventory_added', { itemId: item.id });

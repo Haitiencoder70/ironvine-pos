@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { XMarkIcon, CreditCardIcon, BanknotesIcon, ArrowsRightLeftIcon } from '@heroicons/react/24/outline';
 import { clsx } from 'clsx';
 import { useCompleteSale } from '../../hooks/usePOS';
 import type { CartState } from '../../hooks/usePOS';
 import type { PaymentMethod, Sale } from '../../types';
+import { isQueuedMutation } from '../../services/offlineSync';
 
 interface PaymentModalProps {
   cartState: CartState;
@@ -20,8 +21,9 @@ export function PaymentModal({
 }: PaymentModalProps): React.JSX.Element {
   const [activeTab, setActiveTab] = useState<Tab>('CASH');
   const [cashTendered, setCashTendered] = useState('');
-  const [cardAmount, setCardAmount] = useState('');
+  const [paymentReference, setPaymentReference] = useState('');
   const [splitCash, setSplitCash] = useState('');
+  const requestId = useRef(crypto.randomUUID());
 
   const { cart, subtotal, taxAmount, discount, shippingAmount, total, clearCart } = cartState;
   const completeSale = useCompleteSale();
@@ -41,14 +43,15 @@ export function PaymentModal({
   const isValid = (): boolean => {
     if (cart.length === 0) return false;
     if (activeTab === 'CASH') return cashTenderedNum >= total;
-    if (activeTab === 'CARD') return true;
-    if (activeTab === 'SPLIT') return splitCashNum >= 0 && splitCashNum <= total;
+    if (activeTab === 'CARD') return paymentReference.trim().length > 0;
+    if (activeTab === 'SPLIT') return splitCashNum >= 0 && splitCashNum <= total && paymentReference.trim().length > 0;
     return false;
   };
 
   const handleComplete = (): void => {
     completeSale.mutate(
       {
+        requestId: requestId.current,
         items: cart,
         subtotal,
         taxAmount,
@@ -59,7 +62,8 @@ export function PaymentModal({
         shippingAmount,
         total,
         paymentMethod: paymentMethodMap[activeTab],
-        amountTendered: activeTab === 'CASH' ? cashTenderedNum : total,
+        amountTendered: activeTab === 'CASH' ? cashTenderedNum : activeTab === 'SPLIT' ? splitCashNum : total,
+        paymentReference: activeTab === 'CASH' ? undefined : paymentReference.trim(),
         changeDue: activeTab === 'CASH' ? changeDue : undefined,
         cardAmount: activeTab === 'SPLIT' ? splitCardNum : undefined,
       },
@@ -67,6 +71,14 @@ export function PaymentModal({
         onSuccess: (res) => {
           clearCart();
           onSaleComplete(res.data);
+        },
+        onError: (error) => {
+          if (isQueuedMutation(error)) {
+            clearCart();
+            onClose();
+          } else {
+            requestId.current = crypto.randomUUID();
+          }
         },
       },
     );
@@ -179,15 +191,17 @@ export function PaymentModal({
               <div className="w-16 h-16 rounded-full bg-blue-50 flex items-center justify-center">
                 <CreditCardIcon className="h-8 w-8 text-blue-600" />
               </div>
-              <p className="text-base font-medium text-gray-900">Process Card Payment</p>
+              <p className="text-base font-medium text-gray-900">Record Terminal Payment</p>
               <p className="text-sm text-gray-500">
-                Present card to terminal or enter card details on device.
+                Collect payment on your card terminal, then enter its approved transaction reference.
               </p>
               <input
                 type="text"
-                value={cardAmount}
-                onChange={(e) => setCardAmount(e.target.value)}
-                placeholder="Card #  (last 4, optional)"
+                value={paymentReference}
+                onChange={(e) => setPaymentReference(e.target.value)}
+                maxLength={120}
+                aria-label="Approved terminal transaction reference"
+                placeholder="Approved transaction reference"
                 className="w-full min-h-[44px] rounded-xl border border-gray-200 px-4 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
             </div>
@@ -219,6 +233,8 @@ export function PaymentModal({
                 <div className="w-full min-h-[52px] rounded-xl border border-gray-100 bg-gray-50 px-4 flex items-center justify-center text-xl font-bold text-gray-700">
                   ${splitCardNum.toFixed(2)}
                 </div>
+                <p className="text-sm text-gray-500 mt-3">Collect the card portion on your terminal and enter its approved reference.</p>
+                <input value={paymentReference} onChange={e => setPaymentReference(e.target.value)} maxLength={120} aria-label="Approved terminal transaction reference" placeholder="Approved transaction reference" className="w-full mt-2 min-h-[44px] rounded-xl border border-gray-200 px-4" />
               </div>
             </>
           )}

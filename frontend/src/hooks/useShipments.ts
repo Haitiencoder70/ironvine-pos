@@ -1,3 +1,4 @@
+import { isQueuedMutation } from '../services/offlineSync';
 import {
   useQuery,
   useMutation,
@@ -60,8 +61,10 @@ export function useCreateShipment() {
         void queryClient.invalidateQueries({ queryKey: orderKeys.workflow(res.data.orderId) });
       }
       toast.success('Shipment record created');
+      if (res.data.notificationWarning) toast.error(res.data.notificationWarning);
     },
-    onError: () => {
+    onError: (error) => {
+      if (isQueuedMutation(error)) return;
       toast.error('Failed to create shipment');
     },
   });
@@ -71,8 +74,8 @@ export function useUpdateShipmentStatus() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: ({ id, newStatus }: { id: string; newStatus: ShipmentStatus }) =>
-      shipmentApi.updateStatus(id, { newStatus }),
+    mutationFn: ({ id, newStatus, completeOrderOnDelivery }: { id: string; newStatus: ShipmentStatus; completeOrderOnDelivery?: boolean }) =>
+      shipmentApi.updateStatus(id, { newStatus, completeOrderOnDelivery }),
     onSuccess: (res) => {
       void queryClient.invalidateQueries({ queryKey: shipmentKeys.lists() });
       void queryClient.invalidateQueries({ queryKey: shipmentKeys.detail(res.data.id) });
@@ -83,7 +86,8 @@ export function useUpdateShipmentStatus() {
       }
       toast.success('Shipment status updated');
     },
-    onError: () => {
+    onError: (error) => {
+      if (isQueuedMutation(error)) return;
       toast.error('Failed to update shipment status');
     },
   });
@@ -100,7 +104,8 @@ export function useUpdateTracking() {
       void queryClient.invalidateQueries({ queryKey: shipmentKeys.detail(res.data.id) });
       toast.success(variables.payload.sendTrackingEmail ? 'Tracking email sent to customer' : 'Tracking details updated');
     },
-    onError: () => {
+    onError: (error) => {
+      if (isQueuedMutation(error)) return;
       toast.error('Failed to update tracking');
     },
   });

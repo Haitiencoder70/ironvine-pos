@@ -1,3 +1,4 @@
+import { isQueuedMutation } from '../services/offlineSync';
 import { useState, useCallback, useMemo } from 'react';
 import {
   useQuery,
@@ -9,6 +10,7 @@ import {
 import { toast } from 'react-hot-toast';
 import { posApi, type CompleteSalePayload } from '../services/api';
 import { useIsReady } from './useIsReady';
+import { useAuthStore } from '../store/authStore';
 import type { POSProduct, CartItem, ApiResponse, PaginatedResult, Sale } from '../types';
 
 // ─── Query Key Factories ──────────────────────────────────────────────────────
@@ -64,7 +66,8 @@ export function useCompleteSale(): UseMutationResult<
       void queryClient.invalidateQueries({ queryKey: posKeys.all });
       toast.success('Sale completed successfully');
     },
-    onError: () => {
+    onError: (error) => {
+      if (isQueuedMutation(error)) return;
       toast.error('Failed to complete sale');
     },
   });
@@ -94,9 +97,10 @@ export interface CartState {
   setShippingAmount: (amount: number) => void;
 }
 
-const DEFAULT_TAX_RATE = 0.085; // 8.5%
+const cents = (amount: number): number => Math.round((amount + Number.EPSILON) * 100) / 100;
 
 export function useCart(): CartState {
+  const taxRate = Number(useAuthStore(state => state.organization?.taxRate) ?? 0);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [discount, setDiscount] = useState<DiscountConfig>({ type: 'flat', value: 0 });
   const [shippingAmount, setShippingAmountState] = useState(0);
@@ -151,23 +155,23 @@ export function useCart(): CartState {
   }, []);
 
   const subtotal = useMemo(
-    () => cart.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0),
+    () => cents(cart.reduce((sum, item) => sum + cents(item.unitPrice) * item.quantity, 0)),
     [cart],
   );
 
   const discountAmount = useMemo(() => {
     if (discount.value <= 0) return 0;
-    if (discount.type === 'percent') return subtotal * (discount.value / 100);
-    return Math.min(discount.value, subtotal);
+    if (discount.type === 'percent') return cents(subtotal * (Math.min(discount.value, 100) / 100));
+    return cents(Math.min(discount.value, subtotal));
   }, [discount, subtotal]);
 
   const taxAmount = useMemo(
-    () => (subtotal - discountAmount) * DEFAULT_TAX_RATE,
-    [subtotal, discountAmount],
+    () => cents((subtotal - discountAmount) * taxRate),
+    [subtotal, discountAmount, taxRate],
   );
 
   const total = useMemo(
-    () => subtotal - discountAmount + taxAmount + shippingAmount,
+    () => cents(subtotal - discountAmount + taxAmount + cents(shippingAmount)),
     [subtotal, discountAmount, taxAmount, shippingAmount],
   );
 
@@ -178,7 +182,7 @@ export function useCart(): CartState {
     updateQty,
     clearCart,
     subtotal,
-    taxRate: DEFAULT_TAX_RATE,
+    taxRate,
     taxAmount,
     discount,
     discountAmount,

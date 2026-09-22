@@ -1,3 +1,5 @@
+import { getIdentity } from '../../lib/browserIdentity';
+import { isQueuedMutation } from '../../services/offlineSync';
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { useNavigate, useBlocker, useSearchParams } from 'react-router-dom';
 import { useForm, FormProvider, useFormContext, Controller, type SubmitHandler } from 'react-hook-form';
@@ -145,7 +147,7 @@ function normalisePrintLocation(raw: string): PrintLocation | null {
   return PRINT_LOCATION_MAP[raw.toLowerCase().trim()] ?? null;
 }
 
-const LS_KEY = 'new-order-draft';
+const draftKey = (): string => `new-order-draft:${getIdentity()?.key ?? 'signed-out'}`;
 
 // ─── Step Indicator ───────────────────────────────────────────────────────────
 
@@ -535,7 +537,7 @@ export function NewOrderPage(): JSX.Element {
     resolver: zodResolver(newOrderSchema),
     defaultValues: (() => {
       try {
-        const saved = localStorage.getItem(LS_KEY);
+        const saved = localStorage.getItem(draftKey());
         if (saved) {
           const parsed = JSON.parse(saved) as Partial<NewOrderFormValues>;
           return {
@@ -589,7 +591,7 @@ export function NewOrderPage(): JSX.Element {
   useEffect(() => {
     if (!isDirty) return;
     const timer = setTimeout(() => {
-      localStorage.setItem(LS_KEY, JSON.stringify(formValues));
+      localStorage.setItem(draftKey(), JSON.stringify(formValues));
     }, 1000);
     return () => clearTimeout(timer);
   }, [formValues, isDirty]);
@@ -606,7 +608,7 @@ export function NewOrderPage(): JSX.Element {
         'You have unsaved changes. Leave anyway? Your draft will be lost.'
       );
       if (confirmed) {
-        localStorage.removeItem(LS_KEY);
+        localStorage.removeItem(draftKey());
         blocker.proceed();
       } else {
         blocker.reset();
@@ -708,7 +710,7 @@ export function NewOrderPage(): JSX.Element {
 
       const result = await createOrder.mutateAsync(payload);
       hasSubmittedRef.current = true;
-      localStorage.removeItem(LS_KEY);
+      localStorage.removeItem(draftKey());
       reset();
 
       confetti({
@@ -720,7 +722,13 @@ export function NewOrderPage(): JSX.Element {
 
       toast.success(`Order ${result.data.orderNumber} created!`);
       void navigate(`/orders/${result.data.id}`, { replace: true });
-    } catch {
+    } catch (error) {
+      if (isQueuedMutation(error)) {
+        hasSubmittedRef.current = true;
+        localStorage.removeItem(draftKey());
+        reset();
+        void navigate('/orders', { replace: true });
+      }
       // Error toast is already shown by the API interceptor (validation errors)
       // and by useCreateOrder's onError handler. No duplicate toast needed here.
     }

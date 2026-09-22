@@ -68,6 +68,7 @@ export const updateStatus = async (req: Request, res: Response, next: NextFuncti
       notes: authReq.body.notes,
       location: authReq.body.location,
       performedBy: authReq.auth.userId,
+      completeOrderOnDelivery: authReq.body.completeOrderOnDelivery,
     });
 
     res.json({ data: shipment });

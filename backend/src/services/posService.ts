@@ -1,6 +1,9 @@
 import { prisma } from '../lib/prisma';
 import { logger } from '../lib/logger';
 import { AppError } from '../middleware/errorHandler';
+import { randomUUID } from 'node:crypto';
+import { calculateSaleAmounts, currency, validateTender } from '../utils/money';
+import { assertResourceCapacity } from '../middleware/usage';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -38,6 +41,9 @@ export interface CompleteSaleInput {
   amountTendered: number;
   discount: Discount;
   shippingAmount?: number;
+  paymentReference?: string;
+  cardAmount?: number;
+  allowPriceOverride?: boolean;
 }
 
 export interface SaleResult {
@@ -193,25 +199,12 @@ export async function completeSale(input: CompleteSaleInput): Promise<SaleResult
 
   const taxRate = org?.taxRate ? Number(org.taxRate) : 0;
 
-  const subtotal = items.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0);
-
-  let discountAmount = 0;
-  if (discount.value > 0) {
-    discountAmount =
-      discount.type === 'PERCENT'
-        ? subtotal * (discount.value / 100)
-        : discount.value;
-  }
-
-  const taxableAmount = subtotal - discountAmount;
-  const taxAmount = taxableAmount * taxRate;
-  const customerShipping = Math.max(0, shippingAmount);
-  const total = taxableAmount + taxAmount + customerShipping;
-  const changeDue = Math.max(0, amountTendered - total);
-
-  const orderNumber = `POS-${Date.now()}`;
+  const { subtotal, discountAmount, taxAmount, shippingAmount: customerShipping, total } = calculateSaleAmounts(items, discount, taxRate, shippingAmount);
+  const changeDue = validateTender(paymentMethod, total, amountTendered, input.paymentReference, input.cardAmount);
+  const orderNumber = `POS-${randomUUID()}`;
 
   const order = await prisma.$transaction(async (tx) => {
+    await assertResourceCapacity(tx, orgId, 'orders');
     const walkInCustomerId = await getOrCreateWalkInCustomer(orgId, tx);
 
     // Verify all products belong to org and are active
@@ -223,11 +216,15 @@ export async function completeSale(input: CompleteSaleInput): Promise<SaleResult
 
       const product = await tx.product.findUnique({
         where: { id: saleItem.productId },
-        select: { id: true, organizationId: true, name: true, isActive: true },
+        select: { id: true, organizationId: true, name: true, isActive: true, basePrice: true },
       });
 
       if (!product || product.organizationId !== orgId || !product.isActive) {
         throw new AppError(404, `Product ${saleItem.productId} not found`, 'PRODUCT_NOT_FOUND');
+      }
+
+      if (currency(saleItem.unitPrice) !== currency(product.basePrice) && !input.allowPriceOverride) {
+        throw new AppError(409, 'Product price changed. Refresh the cart or request an authorized price override.', 'PRICE_MISMATCH');
       }
 
       productNames[saleItem.productId] = product.name;
@@ -247,12 +244,16 @@ export async function completeSale(input: CompleteSaleInput): Promise<SaleResult
         shippingAmount: customerShipping,
         total,
         notes: `POS walk-in sale | Payment: ${paymentMethod}`,
+        paymentMethod,
+        paymentReference: paymentMethod === 'CASH' ? null : input.paymentReference?.trim(),
+        cardAmount: paymentMethod === 'CARD' ? total : paymentMethod === 'SPLIT' ? currency(input.cardAmount!) : 0,
+        amountTendered: currency(amountTendered),
         items: {
           create: items.map((saleItem) => ({
             productType: productNames[saleItem.productId] ?? 'POS Item',
             quantity: saleItem.quantity,
-            unitPrice: saleItem.unitPrice,
-            lineTotal: saleItem.quantity * saleItem.unitPrice,
+            unitPrice: currency(saleItem.unitPrice),
+            lineTotal: currency(saleItem.quantity * currency(saleItem.unitPrice)),
             organizationId: orgId,
           })),
         },
@@ -277,6 +278,7 @@ export async function completeSale(input: CompleteSaleInput): Promise<SaleResult
         entityId: created.id,
         entityLabel: orderNumber,
         description: `POS sale ${orderNumber} completed. Total: ${total.toFixed(2)}`,
+        metadata: { paymentMethod, amountTendered, cardAmount: input.cardAmount ?? 0, priceOverrideAuthorized: input.allowPriceOverride ?? false },
         performedBy: userId,
         organizationId: orgId,
       },

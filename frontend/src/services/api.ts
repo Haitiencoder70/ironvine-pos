@@ -65,6 +65,10 @@ export const orderApi = {
     api.patch<ApiResponse<{ requested: boolean }>>(`/orders/${id}/request-approval`).then((r) => r.data),
   approveDesign: (id: string) =>
     api.patch<ApiResponse<{ id: string; designApproved: boolean; designApprovedAt: string; designApprovedBy: string }>>(`/orders/${id}/approve-design`).then((r) => r.data),
+  createTrackingLink: (id: string) =>
+    api.post<ApiResponse<{ token: string; path: string }>>(`/orders/${id}/tracking-link`).then((r) => r.data),
+  revokeTrackingLink: (id: string) =>
+    api.delete(`/orders/${id}/tracking-link`),
 };
 
 // ─── Inventory ────────────────────────────────────────────────────────────────
@@ -168,7 +172,7 @@ export const shipmentApi = {
     api.get<ApiResponse<Shipment>>(`/shipments/${id}`).then((r) => r.data),
   create: (data: unknown) =>
     api.post<ApiResponse<Shipment>>('/shipments', data).then((r) => r.data),
-  updateStatus: (id: string, data: unknown) =>
+  updateStatus: (id: string, data: { newStatus: string; completeOrderOnDelivery?: boolean; notes?: string }) =>
     api.patch<ApiResponse<Shipment>>(`/shipments/${id}/status`, data).then((r) => r.data),
   updateTracking: (id: string, data: unknown) =>
     api.patch<ApiResponse<Shipment>>(`/shipments/${id}/tracking`, data).then((r) => r.data),
@@ -235,6 +239,7 @@ export const reportApi = {
 // ─── POS Terminal ─────────────────────────────────────────────────────────────
 
 export interface CompleteSalePayload {
+  requestId: string;
   items: CartItem[];
   subtotal: number;
   taxAmount: number;
@@ -245,6 +250,7 @@ export interface CompleteSalePayload {
   amountTendered: number;
   changeDue?: number;
   cardAmount?: number;
+  paymentReference?: string;
 }
 
 // ─── Products ─────────────────────────────────────────────────────────────────
@@ -313,8 +319,8 @@ export interface BackendProduct {
 export const posApi = {
   getProducts: (params?: { search?: string; category?: string }) =>
     api.get<ApiResponse<POSProduct[]>>('/pos/products', { params }).then((r) => r.data),
-  completeSale: (body: CompleteSalePayload) =>
-    api.post<ApiResponse<Sale>>('/pos/sale', body).then((r) => r.data),
+  completeSale: ({ requestId, ...body }: CompleteSalePayload) =>
+    api.post<ApiResponse<Sale>>('/pos/sale', body, { headers: { 'Idempotency-Key': requestId } }).then((r) => r.data),
   getSaleHistory: (params?: { limit?: number; offset?: number }) =>
     api.get<ApiResponse<PaginatedResult<Sale>>>('/pos/sales', { params }).then((r) => r.data),
 };

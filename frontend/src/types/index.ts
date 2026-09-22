@@ -222,6 +222,7 @@ export interface Vendor {
 }
 
 export interface Shipment {
+  notificationWarning?: string;
   id: string;
   orderId: string;
   order?: Order;
@@ -553,6 +554,10 @@ export interface Sale {
   orderNumber: string;
   createdAt: string;
   total: number;
+  subtotal?: number;
+  taxAmount?: number;
+  discountAmount?: number;
+  changeDue?: number;
   shippingAmount?: number;
   paymentMethod: PaymentMethod;
   orderItems: { name: string; quantity: number; unitPrice: number }[];

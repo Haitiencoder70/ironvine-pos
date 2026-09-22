@@ -8,7 +8,6 @@ import { Modal } from '../ui/Modal';
 import { TouchButton } from '../ui/TouchButton';
 import { TouchInput } from '../ui/TouchInput';
 import { useUpdateShipmentStatus } from '../../hooks/useShipments';
-import { useUpdateOrderStatus } from '../../hooks/useOrders';
 import type { Shipment, ShipmentStatus } from '../../types';
 
 // ─── Schema ───────────────────────────────────────────────────────────────────
@@ -40,7 +39,6 @@ export interface UpdateShipmentStatusModalProps {
 
 export function UpdateShipmentStatusModal({ open, onClose, shipment }: UpdateShipmentStatusModalProps) {
   const updateShipmentStatus = useUpdateShipmentStatus();
-  const updateOrder = useUpdateOrderStatus();
 
   const {
     register,
@@ -73,17 +71,8 @@ export function UpdateShipmentStatusModal({ open, onClose, shipment }: UpdateShi
       await updateShipmentStatus.mutateAsync({
         id: shipment.id,
         newStatus: data.status as ShipmentStatus,
+        completeOrderOnDelivery: data.status === 'DELIVERED' && data.markOrderCompletedIfDelivered,
       });
-      
-      // 2. Intercept logic: If marking as Delivered and they agreed to cascading completion
-      if (data.status === 'DELIVERED' && data.markOrderCompletedIfDelivered && shipment.orderId) {
-         await updateOrder.mutateAsync({
-           id: shipment.orderId,
-           newStatus: 'COMPLETED',
-           notes: 'Auto-completed via shipment delivery verification.'
-         });
-      }
-
       onClose();
     } catch {
       // Handled globally
