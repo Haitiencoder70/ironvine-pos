@@ -1,237 +1,138 @@
+import { randomUUID } from 'node:crypto';
 import Stripe from 'stripe';
+import { SubscriptionPlan } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { AppError } from '../middleware/errorHandler';
 import { logger } from '../lib/logger';
-import { SubscriptionPlan } from '@prisma/client';
 import { stripe, PRICE_IDS, isStripeConfigured } from '../config/stripe';
-import {
-  notifySubscriptionConfirmed,
-  notifyPaymentFailed as notifyPaymentFailedEmail,
-  notifySubscriptionCanceled,
-} from './notificationService';
-import { sendPlatformUpgradeNotification } from './provisioningService';
+import { env } from '../config/env';
+import { getPlanDbLimits, PLANS } from '../constants/plans';
+import { notifySubscriptionConfirmed, notifyPaymentFailed, notifyPaymentSuccess, notifySubscriptionCanceled } from './notificationService';
 
-function throwAsBillingNotConfigured(err: unknown): never {
-  if (err instanceof Stripe.errors.StripeAuthenticationError) {
-    logger.error('Stripe authentication error during billing', { type: err.type, message: err.message });
-    throw new AppError(503, 'Billing is not configured — Stripe authentication failed. Contact support.', 'BILLING_NOT_CONFIGURED');
-  }
-  if (err instanceof Stripe.errors.StripeInvalidRequestError) {
-    logger.error('Stripe invalid request during billing', { type: err.type, code: err.code, param: err.param, message: err.message });
-    throw new AppError(503, 'Billing configuration error — invalid Stripe price ID. Contact support.', 'BILLING_NOT_CONFIGURED');
-  }
-  throw err;
+const STRIPE_OPTIONS = { timeout: 5000, maxNetworkRetries: 0 };
+const TERMINAL = new Set(['canceled', 'incomplete_expired']);
+
+function priceIdToPlan(priceId: string | undefined): SubscriptionPlan {
+  const entry = Object.entries(PRICE_IDS).find(([, id]) => !!id && id === priceId);
+  if (!entry) throw new AppError(503, 'Subscription price is not configured. Contact support.', 'UNKNOWN_SUBSCRIPTION_PRICE');
+  return entry[0] as SubscriptionPlan;
 }
 
-const PLAN_TO_PRICE_ID: Record<string, string | undefined> = {
-  STARTER:    PRICE_IDS.STARTER,
-  PRO:        PRICE_IDS.PRO,
-  ENTERPRISE: PRICE_IDS.ENTERPRISE,
-};
-
-function priceIdToPlan(priceId: string | null | undefined): SubscriptionPlan {
-  const entry = Object.entries(PLAN_TO_PRICE_ID).find(([, pid]) => pid === priceId);
-  return (entry?.[0] as SubscriptionPlan) ?? SubscriptionPlan.FREE;
+function validateReturnUrl(value: string, subdomain?: string | null): string {
+  const base = new URL(env.FRONTEND_URL);
+  let url: URL;
+  try { url = new URL(value); } catch { throw new AppError(400, 'Invalid billing return URL.', 'INVALID_RETURN_URL'); }
+  const allowed = new Set([base.origin]);
+  // A tenant URL is allowed only for this verified organization on the configured app domain.
+  const labels = base.hostname.split('.');
+  if (subdomain && labels.length >= 3) {
+    const tenant = new URL(base.origin);
+    tenant.hostname = `${subdomain}.${labels.slice(1).join('.')}`;
+    allowed.add(tenant.origin);
+  }
+  if (!allowed.has(url.origin) || url.username || url.password || !['https:', 'http:'].includes(url.protocol)) {
+    throw new AppError(400, 'Billing must return to your application.', 'INVALID_RETURN_URL');
+  }
+  return url.toString();
 }
 
-export async function createCheckoutSession(
-  orgDbId: string,
-  plan: 'STARTER' | 'PRO' | 'ENTERPRISE',
-  returnUrl: string,
-): Promise<string> {
-  if (!isStripeConfigured) {
-    throw new AppError(503, 'Billing is not configured for this environment. Contact support.', 'BILLING_NOT_CONFIGURED');
-  }
-
-  const priceId = PLAN_TO_PRICE_ID[plan];
-  logger.info('Billing checkout price ID check', {
-    plan,
-    exists: !!priceId,
-    validPrefix: !!priceId && priceId.startsWith('price_'),
-  });
-  if (!priceId || !priceId.startsWith('price_')) {
-    throw new AppError(503, 'Billing configuration error — invalid Stripe price ID. Contact support.', 'BILLING_NOT_CONFIGURED');
-  }
-
-  const org = await prisma.organization.findUnique({
-    where: { id: orgDbId },
-    select: { id: true, name: true, stripeCustomerId: true },
-  });
-  if (!org) throw new AppError(404, 'Organization not found', 'ORG_NOT_FOUND');
-
-  let customerId = org.stripeCustomerId;
-
-  if (!customerId) {
-    let customer: Stripe.Customer;
-    try {
-      customer = await stripe.customers.create({
-        name: org.name,
-        metadata: { orgDbId },
-      });
-    } catch (err) {
-      throwAsBillingNotConfigured(err);
+export async function createCheckoutSession(orgDbId: string, plan: 'STARTER' | 'PRO' | 'ENTERPRISE', returnUrl: string, attemptId: string = randomUUID()): Promise<string> {
+  if (!isStripeConfigured) throw new AppError(503, 'Billing is not configured.', 'BILLING_NOT_CONFIGURED');
+  const priceId = PRICE_IDS[plan];
+  if (!priceId?.startsWith('price_') || priceId.startsWith('price_placeholder')) throw new AppError(503, 'Billing price is not configured.', 'BILLING_NOT_CONFIGURED');
+  return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM organizations WHERE id = ${orgDbId} FOR UPDATE`;
+    const org = await tx.organization.findUnique({ where: { id: orgDbId } });
+    if (!org) throw new AppError(404, 'Organization not found', 'ORG_NOT_FOUND');
+    const validatedReturn = validateReturnUrl(returnUrl, org.subdomain);
+    if (org.stripeSubscriptionId) {
+      const existing = await stripe.subscriptions.retrieve(org.stripeSubscriptionId, STRIPE_OPTIONS);
+      if (!TERMINAL.has(existing.status)) throw new AppError(409, 'Manage your existing subscription in the billing portal.', 'SUBSCRIPTION_EXISTS');
     }
-    customerId = customer.id;
-    await prisma.organization.update({
-      where: { id: orgDbId },
-      data: { stripeCustomerId: customerId },
-    });
-  }
-
-  let session: Stripe.Checkout.Session;
-  try {
-    session = await stripe.checkout.sessions.create(
-      {
-        mode: 'subscription',
-        customer: customerId,
-        line_items: [{ price: priceId, quantity: 1 }],
-        success_url: `${returnUrl}?billing=success`,
-        cancel_url: `${returnUrl}?billing=canceled`,
-        metadata: { orgDbId },
-      },
-      { idempotencyKey: `checkout-${orgDbId}-${plan}` },
-    );
-  } catch (err) {
-    throwAsBillingNotConfigured(err);
-  }
-
-  if (!session.url) throw new AppError(500, 'Failed to create Stripe checkout session', 'STRIPE_ERROR');
-  return session.url;
+    let customerId = org.stripeCustomerId;
+    if (!customerId) {
+      const customer = await stripe.customers.create({ name: org.name, metadata: { orgDbId } }, { ...STRIPE_OPTIONS, idempotencyKey: `customer-${orgDbId}` });
+      customerId = customer.id;
+      await tx.organization.update({ where: { id: orgDbId }, data: { stripeCustomerId: customerId } });
+    }
+    const subscriptions = await stripe.subscriptions.list({ customer: customerId, status: 'all', limit: 100 }, STRIPE_OPTIONS);
+    if (subscriptions.data.some((subscription) => !TERMINAL.has(subscription.status))) throw new AppError(409, 'Manage your existing subscription in the billing portal.', 'SUBSCRIPTION_EXISTS');
+    const pending = await stripe.checkout.sessions.list({ customer: customerId, status: 'open', limit: 100 }, STRIPE_OPTIONS);
+    for (const session of pending.data) {
+      if (session.mode !== 'subscription') continue;
+      if (session.metadata?.plan === plan && session.url) return session.url;
+      // Keep a single payable checkout open per customer; never create a second subscription.
+      throw new AppError(409, 'A subscription checkout is already open. Complete it or wait for it to expire.', 'CHECKOUT_IN_PROGRESS');
+    }
+    const success = new URL(validatedReturn); success.searchParams.set('billing', 'success');
+    const cancel = new URL(validatedReturn); cancel.searchParams.set('billing', 'canceled');
+    const session = await stripe.checkout.sessions.create({ mode: 'subscription', customer: customerId, line_items: [{ price: priceId, quantity: 1 }], success_url: success.toString(), cancel_url: cancel.toString(), metadata: { orgDbId, plan } }, { ...STRIPE_OPTIONS, idempotencyKey: `checkout-${orgDbId}-${attemptId}` });
+    if (!session.url) throw new AppError(502, 'Failed to create checkout.', 'STRIPE_ERROR');
+    return session.url;
+  }, { timeout: 35000, maxWait: 10000 });
 }
 
 export async function createPortalSession(orgDbId: string, returnUrl: string): Promise<string> {
-  const org = await prisma.organization.findUnique({
-    where: { id: orgDbId },
-    select: { stripeCustomerId: true },
-  });
+  const org = await prisma.organization.findUnique({ where: { id: orgDbId } });
   if (!org) throw new AppError(404, 'Organization not found', 'ORG_NOT_FOUND');
-  if (!org.stripeCustomerId) {
-    throw new AppError(400, 'No active subscription found. Please upgrade to a paid plan first.', 'NO_SUBSCRIPTION');
-  }
-
-  const session = await stripe.billingPortal.sessions.create({
-    customer: org.stripeCustomerId,
-    return_url: returnUrl,
-  });
-
+  const validatedReturn = validateReturnUrl(returnUrl, org.subdomain);
+  if (!org.stripeCustomerId) throw new AppError(400, 'Please start a subscription first.', 'NO_SUBSCRIPTION');
+  const session = await stripe.billingPortal.sessions.create({ customer: org.stripeCustomerId, return_url: validatedReturn }, STRIPE_OPTIONS);
   return session.url;
 }
 
-export async function syncSubscription(stripeEvent: Stripe.Event): Promise<void> {
-  let subscription: Stripe.Subscription;
-
-  if (stripeEvent.type === 'checkout.session.completed') {
-    const checkoutSession = stripeEvent.data.object as Stripe.Checkout.Session;
-    if (!checkoutSession.subscription) return;
-    subscription = await stripe.subscriptions.retrieve(checkoutSession.subscription as string);
-  } else if (
-    stripeEvent.type === 'customer.subscription.updated' ||
-    stripeEvent.type === 'customer.subscription.deleted'
-  ) {
-    subscription = stripeEvent.data.object as Stripe.Subscription;
-  } else {
-    return;
+function eventSubscription(event: Stripe.Event): { customerId: string | null; subscriptionId: string | null } | null {
+  if (event.type.startsWith('customer.subscription.')) {
+    const sub = event.data.object as Stripe.Subscription;
+    return { customerId: typeof sub.customer === 'string' ? sub.customer : sub.customer.id, subscriptionId: sub.id };
   }
-
-  const customerId = typeof subscription.customer === 'string'
-    ? subscription.customer
-    : subscription.customer.id;
-
-  const org = await prisma.organization.findUnique({
-    where: { stripeCustomerId: customerId },
-    select: { id: true, plan: true, name: true, slug: true },
-  });
-
-  if (!org) {
-    logger.warn('syncSubscription: no org found for Stripe customer', { customerId });
-    return;
+  if (event.type === 'checkout.session.completed' || event.type.startsWith('invoice.')) {
+    const object = event.data.object as Stripe.Checkout.Session | Stripe.Invoice;
+    return { customerId: typeof object.customer === 'string' ? object.customer : object.customer?.id ?? null, subscriptionId: typeof object.subscription === 'string' ? object.subscription : object.subscription?.id ?? null };
   }
-
-  const priceId = subscription.items.data[0]?.price.id ?? null;
-  const newPlan = subscription.status === 'canceled'
-    ? SubscriptionPlan.FREE
-    : priceIdToPlan(priceId);
-  const prevPlan = org.plan;
-
-  await prisma.$transaction([
-    prisma.organization.update({
-      where: { id: org.id },
-      data: {
-        plan: newPlan,
-        stripeSubscriptionId: subscription.id,
-        subscriptionStatus: subscription.status,
-        trialEndsAt: subscription.trial_end ? new Date(subscription.trial_end * 1000) : null,
-        subscriptionEndsAt: subscription.cancel_at ? new Date(subscription.cancel_at * 1000) : null,
-      },
-    }),
-    prisma.billingHistory.create({
-      data: {
-        organizationId: org.id,
-        event: stripeEvent.type,
-        fromPlan: prevPlan,
-        toPlan: newPlan,
-        stripeEventId: stripeEvent.id,
-        metadata: { subscriptionId: subscription.id, status: subscription.status },
-      },
-    }),
-  ]);
-
-  logger.info('Subscription synced', { orgId: org.id, prevPlan, newPlan, status: subscription.status });
-
-  // Send appropriate email notifications based on the event type
-  if (stripeEvent.type === 'checkout.session.completed') {
-    const planLabels: Record<string, string> = { STARTER: 'Starter', PRO: 'Professional', ENTERPRISE: 'Enterprise' };
-    const planFeatures: Record<string, string[]> = {
-      STARTER:    ['3 users', '500 orders/month', 'Custom branding', 'Priority email support'],
-      PRO:        ['10 users', 'Unlimited orders', 'API access', 'Phone support'],
-      ENTERPRISE: ['Unlimited users', 'White-label', 'Custom domain', '24/7 support'],
-    };
-    await notifySubscriptionConfirmed(org.id, {
-      planName: planLabels[newPlan] ?? newPlan,
-      planFeatures: planFeatures[newPlan] ?? [],
-      amountCents: (subscription.items.data[0]?.price.unit_amount ?? 0),
-      nextBillingDate: new Date((subscription.current_period_end ?? 0) * 1000),
-    });
-
-    // Notify platform owner of paid upgrade (non-blocking)
-    await sendPlatformUpgradeNotification({
-      orgName: org.name,
-      orgSlug: org.slug,
-      newPlan,
-      subscriptionStatus: subscription.status,
-      amountCents: subscription.items.data[0]?.price.unit_amount ?? 0,
-      stripeCustomerId: customerId,
-      stripeSubscriptionId: subscription.id,
-    });
-  }
-
-  if (stripeEvent.type === 'customer.subscription.deleted' && subscription.cancel_at) {
-    await notifySubscriptionCanceled(org.id, new Date(subscription.cancel_at * 1000));
-  }
+  return null;
 }
 
-export async function handlePaymentFailed(stripeEvent: Stripe.Event): Promise<void> {
-  const invoice = stripeEvent.data.object as Stripe.Invoice;
-  const customerId = typeof invoice.customer === 'string'
-    ? invoice.customer
-    : (invoice.customer as Stripe.Customer | null)?.id;
-
-  if (!customerId) return;
-
-  const org = await prisma.organization.findFirst({
-    where: { stripeCustomerId: customerId },
-    select: { id: true },
-  });
-
-  await prisma.organization.updateMany({
-    where: { stripeCustomerId: customerId },
-    data: { subscriptionStatus: 'past_due' },
-  });
-
-  logger.warn('Payment failed — org marked past_due', { customerId });
-
-  if (org) {
-    const amountCents = typeof invoice.amount_due === 'number' ? invoice.amount_due : 0;
-    await notifyPaymentFailedEmail(org.id, { amountCents });
-  }
+/** Verified events are deduplicated and reconciled under the same organization lock. */
+export async function syncSubscription(event: Stripe.Event): Promise<void> {
+  const reference = eventSubscription(event);
+  if (!reference?.customerId || !reference.subscriptionId) return;
+  const org = await prisma.organization.findUnique({ where: { stripeCustomerId: reference.customerId } });
+  if (!org) throw new AppError(503, 'Subscription customer has not been provisioned yet.', 'BILLING_CUSTOMER_NOT_FOUND');
+  const result = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM organizations WHERE id = ${org.id} FOR UPDATE`;
+    if (await tx.billingHistory.findUnique({ where: { stripeEventId: event.id } })) return null;
+    const current = await tx.organization.findUniqueOrThrow({ where: { id: org.id } });
+    let subscription = await stripe.subscriptions.retrieve(reference.subscriptionId!, STRIPE_OPTIONS);
+    // Delayed events from an older subscription cannot replace a newer active one.
+    if (current.stripeSubscriptionId && current.stripeSubscriptionId !== subscription.id) {
+      const stored = await stripe.subscriptions.retrieve(current.stripeSubscriptionId, STRIPE_OPTIONS);
+      if (!TERMINAL.has(stored.status) || stored.created > subscription.created) subscription = stored;
+    }
+    if ((typeof subscription.customer === 'string' ? subscription.customer : subscription.customer.id) !== reference.customerId) throw new AppError(409, 'Subscription customer mismatch.', 'SUBSCRIPTION_CUSTOMER_MISMATCH');
+    const plan = TERMINAL.has(subscription.status) ? SubscriptionPlan.FREE : priceIdToPlan(subscription.items.data[0]?.price.id);
+    await tx.organization.update({ where: { id: org.id }, data: { plan, ...getPlanDbLimits(plan), stripeSubscriptionId: subscription.id, subscriptionStatus: subscription.status, trialEndsAt: subscription.trial_end ? new Date(subscription.trial_end * 1000) : null, subscriptionEndsAt: subscription.cancel_at ? new Date(subscription.cancel_at * 1000) : null } });
+    await tx.billingHistory.create({ data: { organizationId: org.id, event: event.type, fromPlan: current.plan, toPlan: plan, stripeEventId: event.id, metadata: { subscriptionId: subscription.id, status: subscription.status } } });
+    return { subscription, plan };
+  }, { timeout: 20000, maxWait: 10000 });
+  if (!result) return;
+  logger.info('Subscription reconciled', { orgId: org.id, plan: result.plan, status: result.subscription.status });
+  // Delivery is best effort after commit; notification failure must not replay entitlements.
+  try {
+    const { subscription, plan } = result;
+    if (event.type === 'checkout.session.completed' && ['active', 'trialing'].includes(subscription.status)) {
+      await notifySubscriptionConfirmed(org.id, { planName: PLANS[plan].name, planFeatures: [...PLANS[plan].features], amountCents: subscription.items.data[0]?.price.unit_amount ?? 0, nextBillingDate: new Date(subscription.current_period_end * 1000) });
+      const { sendPlatformUpgradeNotification } = await import('./provisioningService');
+      await sendPlatformUpgradeNotification({ orgName: org.name, orgSlug: org.slug, newPlan: plan, subscriptionStatus: subscription.status, amountCents: subscription.items.data[0]?.price.unit_amount ?? 0, stripeCustomerId: reference.customerId, stripeSubscriptionId: subscription.id });
+    } else if (event.type === 'invoice.payment_failed' && subscription.status === 'past_due') {
+      await notifyPaymentFailed(org.id, { amountCents: (event.data.object as Stripe.Invoice).amount_due });
+    } else if (event.type === 'invoice.payment_succeeded') {
+      const invoice = event.data.object as Stripe.Invoice;
+      await notifyPaymentSuccess(org.id, { amountCents: invoice.amount_paid, invoiceUrl: invoice.hosted_invoice_url ?? undefined, billingDate: new Date(invoice.created * 1000) });
+    } else if (event.type === 'customer.subscription.deleted' && subscription.status === 'canceled') {
+      await notifySubscriptionCanceled(org.id, new Date((subscription.ended_at ?? event.created) * 1000));
+    }
+  } catch (error) { logger.error('Billing notification failed after reconciliation', { error, eventId: event.id }); }
 }
+
+export async function handlePaymentFailed(event: Stripe.Event): Promise<void> { await syncSubscription(event); }

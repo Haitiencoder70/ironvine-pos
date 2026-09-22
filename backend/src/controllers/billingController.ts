@@ -13,6 +13,7 @@ import { env } from '../config/env';
 import { logger } from '../lib/logger';
 import { stripe } from '../config/stripe';
 import { PLANS } from '../constants/plans';
+import { currentOrderPeriod } from '../middleware/usage';
 
 export async function checkoutHandler(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
@@ -25,7 +26,7 @@ export async function checkoutHandler(req: Request, res: Response, next: NextFun
     const defaultReturn = `${env.FRONTEND_URL}/settings/billing`;
     const returnUrl = parsed.data.returnUrl ?? defaultReturn;
 
-    const url = await createCheckoutSession(orgDbId, parsed.data.plan, returnUrl);
+    const url = await createCheckoutSession(orgDbId, parsed.data.plan, returnUrl, parsed.data.attemptId);
     res.json({ url });
   } catch (error) {
     next(error);
@@ -35,6 +36,7 @@ export async function checkoutHandler(req: Request, res: Response, next: NextFun
 export async function portalHandler(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const parsed = portalSchema.safeParse(req.body);
+    if (!parsed.success) return next(new AppError(400, parsed.error.message, 'VALIDATION_ERROR'));
     const orgDbId = req.organizationDbId!;
     const defaultReturn = `${env.FRONTEND_URL}/settings/billing`;
     const returnUrl = (parsed.success && parsed.data.returnUrl) ? parsed.data.returnUrl : defaultReturn;
@@ -66,9 +68,9 @@ export async function usageHandler(req: Request, res: Response, next: NextFuncti
           stripeSubscriptionId: true,
         },
       }),
-      prisma.order.count({ where: { organizationId: orgDbId } }),
+      prisma.order.count({ where: { organizationId: orgDbId, createdAt: currentOrderPeriod() } }),
       prisma.customer.count({ where: { organizationId: orgDbId } }),
-      prisma.user.count({ where: { organizationId: orgDbId } }),
+      prisma.user.count({ where: { organizationId: orgDbId, isActive: true } }),
       prisma.inventoryItem.count({ where: { organizationId: orgDbId } }),
     ]);
 
@@ -114,29 +116,14 @@ export async function webhookHandler(req: Request, res: Response, next: NextFunc
   try {
     switch (event.type) {
       case 'checkout.session.completed':
+      case 'customer.subscription.created':
       case 'customer.subscription.updated':
       case 'customer.subscription.deleted':
         await syncSubscription(event);
         break;
-      case 'invoice.payment_succeeded': {
-        const invoice = event.data.object as Stripe.Invoice;
-        const customerId = typeof invoice.customer === 'string' ? invoice.customer : invoice.customer?.id;
-        if (customerId) {
-          const org = await prisma.organization.findFirst({
-            where: { stripeCustomerId: customerId },
-            select: { id: true },
-          });
-          if (org) {
-            const { notifyPaymentSuccess } = await import('../services/notificationService.js');
-            await notifyPaymentSuccess(org.id, {
-              amountCents: invoice.amount_paid ?? 0,
-              invoiceUrl: invoice.hosted_invoice_url ?? undefined,
-              billingDate: new Date((invoice.created ?? 0) * 1000),
-            });
-          }
-        }
+      case 'invoice.payment_succeeded':
+        await syncSubscription(event);
         break;
-      }
       case 'invoice.payment_failed':
         await handlePaymentFailed(event);
         break;

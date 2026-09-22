@@ -12,11 +12,11 @@ jest.mock('@clerk/express', () => ({
 
 // Mock Stripe constructor so no real HTTP calls happen
 jest.mock('stripe', () => {
-  return jest.fn().mockImplementation(() => ({
-    webhooks: {
-      constructEvent: jest.fn(),
-    },
-  }));
+  const constructEvent = jest.fn();
+  const retrieve = jest.fn().mockResolvedValue({ id: 'sub_test', customer: 'cus_test_sub', status: 'active', created: 1, trial_end: null, cancel_at: null, current_period_end: 2, items: { data: [{ price: { id: 'price_pro_test', unit_amount: 7900 } }] } });
+  const StripeMock = jest.fn().mockImplementation(() => ({ webhooks: { constructEvent }, subscriptions: { retrieve } }));
+  Object.assign(StripeMock, { constructEvent });
+  return StripeMock;
 });
 
 let freeOrg: Awaited<ReturnType<typeof createOrg>>;
@@ -37,6 +37,7 @@ beforeEach(async () => {
       maxCustomers:      100,
       maxInventoryItems: 500,
       maxUsers:          1,
+      trialEndsAt:       new Date(Date.now() + 86_400_000),
     },
   });
 
@@ -76,7 +77,7 @@ describe('Plan limit enforcement', () => {
         total:        0,
       });
 
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(402);
     expect(res.body.code).toBe('PLAN_LIMIT_REACHED');
   });
 
@@ -144,6 +145,7 @@ describe('Stripe webhook — subscription.updated', () => {
     });
 
     const payload = JSON.stringify({
+      id: 'evt_subscription_updated_test',
       type: 'customer.subscription.updated',
       data: {
         object: {
@@ -152,7 +154,7 @@ describe('Stripe webhook — subscription.updated', () => {
           status:   'active',
           items: {
             data: [{
-              price: { id: process.env['STRIPE_PRO_PRICE_ID'] ?? 'price_pro_test' },
+              price: { id: process.env['STRIPE_PRICE_PRO'] ?? 'price_pro_test' },
             }],
           },
         },
@@ -160,12 +162,11 @@ describe('Stripe webhook — subscription.updated', () => {
     });
 
     // Make Stripe's constructEvent return our fake event
-    const Stripe = require('stripe');
-    const stripeInstance = new Stripe();
-    stripeInstance.webhooks.constructEvent.mockReturnValue(JSON.parse(payload));
+    const StripeMock = require('stripe') as { constructEvent: jest.Mock };
+    StripeMock.constructEvent.mockReturnValue(JSON.parse(payload));
 
     const res = await request(app)
-      .post('/api/stripe/webhook')
+      .post('/api/billing/webhook')
       .set('stripe-signature', 'test_sig')
       .set('Content-Type', 'application/json')
       .send(payload);

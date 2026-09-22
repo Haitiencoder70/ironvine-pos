@@ -1,16 +1,15 @@
 import { testPrisma } from './db';
 import type { Organization, User } from '@prisma/client';
-const { faker } = require('@faker-js/faker') as {
-  faker: {
-    internet: { domainWord(): string; email(): string };
-    string: { alphanumeric(n: number): string };
-    company: { name(): string };
-    person: { firstName(): string; lastName(): string };
-    phone: { number(): string };
-    commerce: { department(): string; productName(): string; price(opts: { min: number; max: number }): string };
-  }
+import { randomUUID } from 'crypto';
+const suffix = () => randomUUID().replace(/-/g, '');
+const faker = {
+  internet: { domainWord: () => `shop-${suffix()}`, email: () => `${suffix()}@example.test` },
+  string: { alphanumeric: (length: number) => suffix().slice(0, length) },
+  company: { name: () => 'Test Print Shop' },
+  person: { firstName: () => 'Test', lastName: () => 'Customer' },
+  phone: { number: () => '5550100100' },
+  commerce: { department: () => `Apparel ${suffix()}`, productName: () => 'Test Tee', price: (range: { min: number; max: number }) => String(range.min) },
 };
-
 export async function createOrg(overrides: Partial<{
   name: string;
   slug: string;
@@ -27,6 +26,8 @@ export async function createOrg(overrides: Partial<{
       name:              overrides.name ?? faker.company.name(),
       subdomain:         overrides.subdomain ?? slug,
       plan,
+      subscriptionStatus: plan === 'FREE' ? null : 'active',
+      trialEndsAt: plan === 'FREE' ? new Date(Date.now() + 86400000) : null,
       maxOrders:         plan === 'PRO' ? 5000 : 100,
       maxCustomers:      plan === 'PRO' ? 2000 : 100,
       maxInventoryItems: plan === 'PRO' ? 5000 : 500,

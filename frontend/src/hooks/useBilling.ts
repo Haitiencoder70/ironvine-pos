@@ -1,4 +1,5 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
+import { useRef } from 'react';
 import { api } from '../lib/api';
 import toast from 'react-hot-toast';
 import { useIsReady } from './useIsReady';
@@ -31,9 +32,12 @@ export function useBillingUsage() {
 }
 
 export function useCreateCheckout() {
+  const attempts = useRef(new Map<string, string>());
   return useMutation({
     mutationFn: async (plan: 'STARTER' | 'PRO' | 'ENTERPRISE') => {
-      const res = await api.post<{ url: string }>('/billing/checkout', { plan });
+      let attemptId = attempts.current.get(plan);
+      if (!attemptId) { attemptId = crypto.randomUUID(); attempts.current.set(plan, attemptId); }
+      const res = await api.post<{ url: string }>('/billing/checkout', { plan, attemptId });
       return res.data.url;
     },
     onSuccess: (url) => {

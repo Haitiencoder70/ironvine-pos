@@ -2,6 +2,55 @@ import { Request, Response, NextFunction } from 'express';
 import { prisma } from '../lib/prisma';
 import { AppError } from './errorHandler';
 import { logger } from '../lib/logger';
+import type { Organization } from '@prisma/client';
+
+/** Quotas reset at midnight UTC on the first day of each calendar month. */
+export function currentOrderPeriod(now = new Date()): { gte: Date; lt: Date } {
+  return { gte: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)), lt: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)) };
+}
+
+export function assertOrganizationEntitlement(org: { plan: string; trialEndsAt: Date | null; subscriptionStatus: string | null }, now = new Date()): void {
+  if (org.plan === 'FREE') {
+    if (!org.trialEndsAt || org.trialEndsAt <= now) throw new AppError(402, 'Your trial has expired. Please upgrade to continue.', 'TRIAL_EXPIRED');
+  } else if (org.subscriptionStatus !== 'active' && org.subscriptionStatus !== 'trialing') {
+    throw new AppError(402, 'Your subscription needs attention. Open Billing to restore access.', 'SUBSCRIPTION_INACTIVE');
+  }
+}
+
+export type QuotaResource = 'orders' | 'customers' | 'inventoryItems' | 'users';
+interface QuotaTransaction {
+  $queryRaw(query: TemplateStringsArray, ...values: unknown[]): Promise<unknown>;
+  organization: { findUnique(args: { where: { id: string } }): Promise<Organization | null> };
+  order: { count(args: { where: { organizationId: string; createdAt: { gte: Date; lt: Date } } }): Promise<number> };
+  customer: { count(args: { where: { organizationId: string } }): Promise<number> };
+  inventoryItem: { count(args: { where: { organizationId: string } }): Promise<number> };
+  user: { count(args: { where: { organizationId: string; isActive: boolean } }): Promise<number> };
+}
+
+/** Call inside the same transaction as insertion. All quota writers take this lock first. */
+export async function assertResourceCapacity(tx: QuotaTransaction, orgDbId: string, resource: QuotaResource, incoming = 1): Promise<void> {
+  await tx.$queryRaw`SELECT id FROM organizations WHERE id = ${orgDbId} FOR UPDATE`;
+  const org = await tx.organization.findUnique({ where: { id: orgDbId } });
+  if (!org) throw new AppError(404, 'Organisation not found.', 'ORG_NOT_FOUND');
+  assertOrganizationEntitlement(org);
+  const fields = { orders: 'maxOrders', customers: 'maxCustomers', inventoryItems: 'maxInventoryItems', users: 'maxUsers' } as const;
+  const max = org[fields[resource]];
+  if (max === -1) return;
+  const where = { organizationId: orgDbId };
+  const current = resource === 'orders' ? await tx.order.count({ where: { ...where, createdAt: currentOrderPeriod() } })
+    : resource === 'customers' ? await tx.customer.count({ where })
+      : resource === 'inventoryItems' ? await tx.inventoryItem.count({ where })
+        : await tx.user.count({ where: { ...where, isActive: true } });
+  if (current + incoming > max) throw new AppError(402, upgradeMessage(resource, current, max, org.plan), 'PLAN_LIMIT_REACHED');
+}
+
+/** Mount after active membership; reads and explicit billing recovery stay available. */
+export async function checkSubscriptionWriteAccess(req: Request, res: Response, next: NextFunction): Promise<void> {
+  const path = req.originalUrl.split('?')[0].replace(/\/$/, '');
+  const recovery = new Set(['/api/billing/checkout', '/api/billing/portal']);
+  if (['GET', 'HEAD', 'OPTIONS'].includes(req.method) || recovery.has(path)) return next();
+  await checkTrialExpiry(req, res, next);
+}
 
 /**
  * Subscription plan limits — mirrors the values in SUBSCRIPTION_LIMITS but
@@ -100,22 +149,14 @@ export async function checkTrialExpiry(
   try {
     const org = await prisma.organization.findUnique({
       where: { id: orgDbId },
-      select: { plan: true, trialEndsAt: true },
+      select: { plan: true, trialEndsAt: true, subscriptionStatus: true },
     });
     if (!org) return next(new AppError(404, 'Organisation not found.', 'ORG_NOT_FOUND'));
 
-    if (org.plan === 'FREE' && org.trialEndsAt && org.trialEndsAt < new Date()) {
-      return next(
-        new AppError(
-          402,
-          'Your 14-day trial has expired. Please upgrade to a paid plan to continue.',
-          'TRIAL_EXPIRED',
-        ),
-      );
-    }
-
+    assertOrganizationEntitlement(org);
     next();
   } catch (error) {
+    if (error instanceof AppError) return next(error);
     logger.error('Failed to check trial expiry', { error, orgDbId });
     next(new AppError(500, 'Failed to enforce trial limits.', 'TRIAL_CHECK_ERROR'));
   }
@@ -138,7 +179,7 @@ export const checkUserLimit = buildChecker(
 export const checkOrderLimit = buildChecker(
   'orders',
   'maxOrders',
-  (orgDbId) => prisma.order.count({ where: { organizationId: orgDbId } }),
+  (orgDbId) => prisma.order.count({ where: { organizationId: orgDbId, createdAt: currentOrderPeriod() } }),
 );
 
 /**

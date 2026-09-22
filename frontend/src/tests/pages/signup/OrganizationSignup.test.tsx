@@ -48,14 +48,14 @@ beforeEach(() => {
 });
 
 describe('OrganizationSignup — step 1 renders', () => {
-  it('shows Organization Name field on first render', () => {
+  it('shows Organization Name field on first render', async () => {
     renderWithProviders(<OrganizationSignup />);
-    expect(screen.getByText('Organization Name')).toBeInTheDocument();
+    expect(await screen.findByText('Organization Name')).toBeInTheDocument();
   });
 
-  it('shows Industry field on first render', () => {
+  it('shows Industry field on first render', async () => {
     renderWithProviders(<OrganizationSignup />);
-    expect(screen.getByText('Industry')).toBeInTheDocument();
+    expect(await screen.findByText('Industry')).toBeInTheDocument();
   });
 });
 
@@ -63,6 +63,7 @@ describe('OrganizationSignup — step 1 validation', () => {
   it('shows error when org name is empty and Continue is clicked', async () => {
     const user = userEvent.setup();
     renderWithProviders(<OrganizationSignup />);
+    await screen.findByRole('button', { name: /continue/i });
 
     // Click Continue without filling anything
     await user.click(screen.getByRole('button', { name: /continue/i }));
@@ -75,6 +76,7 @@ describe('OrganizationSignup — step 1 validation', () => {
   it('auto-generates lowercase slug from org name', async () => {
     const user = userEvent.setup();
     renderWithProviders(<OrganizationSignup />);
+    await screen.findByPlaceholderText(/acme t-shirts/i);
 
     const nameInput = screen.getByPlaceholderText(/acme t-shirts/i);
     await user.type(nameInput, 'My Print Shop');
@@ -105,6 +107,7 @@ describe('OrganizationSignup — step navigation', () => {
   it('advances to step 2 after valid step 1 data', async () => {
     const user = userEvent.setup();
     renderWithProviders(<OrganizationSignup />);
+    await screen.findByPlaceholderText(/acme t-shirts/i);
 
     // Fill org name
     await user.type(screen.getByPlaceholderText(/acme t-shirts/i), 'Test Shop');

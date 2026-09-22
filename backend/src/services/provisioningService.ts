@@ -1,12 +1,12 @@
-import Stripe from 'stripe';
 import { Resend } from 'resend';
 import { SubscriptionPlan } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { logger } from '../lib/logger';
 import { AppError } from '../middleware/errorHandler';
 import { env } from '../config/env';
-import { createOrganization, getOrganizationUsage } from './organizationService';
-import { getPlanDbLimits } from '../constants/plans';
+import { createOrganization } from './organizationService';
+import { upgradeSubscription, cancelSubscription } from './stripeService';
+import { PRICE_IDS } from '../config/stripe';
 
 const resendKey = process.env['RESEND_API_KEY'] ?? (
   process.env['NODE_ENV'] === 'production'
@@ -42,13 +42,6 @@ const DEFAULT_CATEGORIES = [
 ] as const;
 
 // ─── Plan limit maps (derived from canonical plans.ts) ────────────────────────
-
-const PLAN_LIMITS: Record<SubscriptionPlan, ReturnType<typeof getPlanDbLimits>> = {
-  FREE:       getPlanDbLimits('FREE'),
-  STARTER:    getPlanDbLimits('STARTER'),
-  PRO:        getPlanDbLimits('PRO'),
-  ENTERPRISE: getPlanDbLimits('ENTERPRISE'),
-};
 
 const VALID_UPGRADES: Record<SubscriptionPlan, SubscriptionPlan[]> = {
   FREE:       ['STARTER', 'PRO', 'ENTERPRISE'],
@@ -110,45 +103,6 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;b
     });
   } catch (err) {
     logger.error('Failed to send provisioning welcome email', { err, to });
-  }
-}
-
-async function sendPlanChangeEmail(to: string, orgName: string, oldPlan: string, newPlan: string, isUpgrade: boolean): Promise<void> {
-  const subject = isUpgrade
-    ? `You've upgraded to the ${newPlan} plan - ${orgName}`
-    : `Plan changed to ${newPlan} - ${orgName}`;
-
-  const html = `
-<!DOCTYPE html><html><head><style>
-body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#f9fafb;margin:0;padding:40px 20px}
-.c{max-width:600px;margin:0 auto;background:#fff;border-radius:12px;border:1px solid #e5e7eb;overflow:hidden}
-.h{background:${isUpgrade ? '#16a34a' : '#6b7280'};padding:30px 40px;text-align:center}
-.h h1{color:#fff;margin:0;font-size:22px;font-weight:600}
-.b{padding:36px 40px;color:#374151;font-size:15px;line-height:1.6}
-.badge{display:inline-block;background:#f3f4f6;border-radius:6px;padding:4px 12px;font-weight:600;font-size:14px}
-.f{text-align:center;padding:16px 40px;color:#9ca3af;font-size:13px;border-top:1px solid #f3f4f6}
-</style></head><body>
-<div class="c">
-  <div class="h"><h1>${isUpgrade ? '🎉 Plan Upgraded' : 'Plan Updated'}</h1></div>
-  <div class="b">
-    <p>Hi,</p>
-    <p>The subscription for <strong>${orgName}</strong> has changed.</p>
-    <p>
-      <span class="badge">${oldPlan}</span>
-      &nbsp;→&nbsp;
-      <span class="badge" style="background:${isUpgrade ? '#dcfce7' : '#fee2e2'}">${newPlan}</span>
-    </p>
-    <p>Your new limits are now active. Visit the <a href="${env.FRONTEND_URL}/settings/billing">Billing page</a> to view your current usage.</p>
-    ${isUpgrade ? '<p>Thank you for supporting PrintFlow POS.</p>' : ''}
-  </div>
-  <div class="f">PrintFlow POS Billing</div>
-</div>
-</body></html>`;
-
-  try {
-    await resend.emails.send({ from: 'PrintFlow POS Billing <billing@printflowpos.com>', to, subject, html });
-  } catch (err) {
-    logger.error('Failed to send plan change email', { err, to });
   }
 }
 
@@ -288,194 +242,27 @@ export async function provisionNewOrganization(input: ProvisionInput): Promise<{
 
 // ─── upgradeOrganization ──────────────────────────────────────────────────────
 
-export async function upgradeOrganization(
-  orgDbId:    string,
-  newPlan:    SubscriptionPlan,
-  performedBy: string,
-): Promise<void> {
-  const org = await prisma.organization.findUnique({
-    where:  { id: orgDbId },
-    select: { id: true, name: true, plan: true, stripeSubscriptionId: true, stripeCustomerId: true,
-              users: { where: { isActive: true }, select: { email: true } } },
-  });
+export async function upgradeOrganization(orgDbId: string, newPlan: SubscriptionPlan, performedBy: string): Promise<void> {
+  const org = await prisma.organization.findUnique({ where: { id: orgDbId } });
   if (!org) throw new AppError(404, 'Organisation not found.', 'ORG_NOT_FOUND');
-
-  const currentPlan = org.plan;
-  if (currentPlan === newPlan) {
-    throw new AppError(400, `Organisation is already on the ${newPlan} plan.`, 'SAME_PLAN');
-  }
-
-  if (!VALID_UPGRADES[currentPlan].includes(newPlan)) {
-    throw new AppError(
-      400,
-      `Cannot upgrade from ${currentPlan} to ${newPlan}. Valid targets: ${VALID_UPGRADES[currentPlan].join(', ') || 'none'}.`,
-      'INVALID_UPGRADE',
-    );
-  }
-
-  const limits = PLAN_LIMITS[newPlan];
-
-  // Update Stripe subscription if applicable
-  if (org.stripeSubscriptionId && env.STRIPE_SECRET_KEY) {
-    const priceMap: Partial<Record<SubscriptionPlan, string | undefined>> = {
-      STARTER:    env.STRIPE_PRICE_STARTER,
-      PRO:        env.STRIPE_PRICE_PRO,
-      ENTERPRISE: env.STRIPE_PRICE_ENTERPRISE,
-    };
-    const priceId = priceMap[newPlan];
-
-    if (priceId) {
-      try {
-        const stripe = new Stripe(env.STRIPE_SECRET_KEY, { apiVersion: '2025-02-24.acacia' });
-        const subscription = await stripe.subscriptions.retrieve(org.stripeSubscriptionId);
-        const itemId = subscription.items.data[0]?.id;
-        if (itemId) {
-          await stripe.subscriptions.update(org.stripeSubscriptionId, {
-            items:             [{ id: itemId, price: priceId }],
-            proration_behavior: 'create_prorations',
-          });
-        }
-      } catch (err) {
-        logger.error('Stripe upgrade failed', { err, orgId: orgDbId });
-        throw new AppError(502, 'Failed to update Stripe subscription. Please try again.', 'STRIPE_ERROR');
-      }
-    }
-  }
-
-  await prisma.$transaction(async (tx) => {
-    await tx.organization.update({
-      where: { id: orgDbId },
-      data:  { plan: newPlan, ...limits },
-    });
-
-    await tx.activityLog.create({
-      data: {
-        action:        'UPDATED',
-        entityType:    'Organization',
-        entityId:      orgDbId,
-        entityLabel:   org.name,
-        description:   `Plan upgraded from ${currentPlan} to ${newPlan}`,
-        performedBy,
-        organizationId: orgDbId,
-      },
-    });
-  });
-
-  // Notify owner (non-fatal)
-  const ownerEmail = org.users[0]?.email;
-  if (ownerEmail) await sendPlanChangeEmail(ownerEmail, org.name, currentPlan, newPlan, true);
-
-  logger.info('Organisation upgraded', { orgId: orgDbId, from: currentPlan, to: newPlan });
+  if (!org.stripeSubscriptionId) throw new AppError(400, 'Use checkout to start a paid subscription.', 'NO_SUBSCRIPTION');
+  if (!VALID_UPGRADES[org.plan].includes(newPlan) || newPlan === 'FREE') throw new AppError(400, 'Invalid upgrade.', 'INVALID_UPGRADE');
+  const priceId = PRICE_IDS[newPlan];
+  if (!priceId) throw new AppError(503, 'Billing price is not configured.', 'BILLING_NOT_CONFIGURED');
+  await upgradeSubscription(orgDbId, priceId);
+  logger.info('Subscription upgrade requested; awaiting Stripe reconciliation', { orgDbId, newPlan, performedBy });
 }
 
-// ─── downgradeOrganization ────────────────────────────────────────────────────
-
-export async function downgradeOrganization(
-  orgDbId:    string,
-  newPlan:    SubscriptionPlan,
-  performedBy: string,
-): Promise<void> {
-  const org = await prisma.organization.findUnique({
-    where:  { id: orgDbId },
-    select: { id: true, name: true, plan: true, stripeSubscriptionId: true,
-              users: { where: { isActive: true }, select: { email: true } } },
-  });
+export async function downgradeOrganization(orgDbId: string, newPlan: SubscriptionPlan, performedBy: string): Promise<void> {
+  const org = await prisma.organization.findUnique({ where: { id: orgDbId } });
   if (!org) throw new AppError(404, 'Organisation not found.', 'ORG_NOT_FOUND');
-
-  const currentPlan = org.plan;
-  if (currentPlan === newPlan) {
-    throw new AppError(400, `Organisation is already on the ${newPlan} plan.`, 'SAME_PLAN');
+  if (!org.stripeSubscriptionId) throw new AppError(400, 'No subscription to change.', 'NO_SUBSCRIPTION');
+  if (!VALID_DOWNGRADES[org.plan].includes(newPlan)) throw new AppError(400, 'Invalid downgrade.', 'INVALID_DOWNGRADE');
+  if (newPlan === 'FREE') await cancelSubscription(orgDbId);
+  else {
+    const priceId = PRICE_IDS[newPlan];
+    if (!priceId) throw new AppError(503, 'Billing price is not configured.', 'BILLING_NOT_CONFIGURED');
+    await upgradeSubscription(orgDbId, priceId);
   }
-
-  if (!VALID_DOWNGRADES[currentPlan].includes(newPlan)) {
-    throw new AppError(
-      400,
-      `Cannot downgrade from ${currentPlan} to ${newPlan}.`,
-      'INVALID_DOWNGRADE',
-    );
-  }
-
-  // Check that current usage fits within the target plan's limits
-  const targetLimits = PLAN_LIMITS[newPlan];
-  const usage        = await getOrganizationUsage(orgDbId);
-
-  const violations: string[] = [];
-
-  if (targetLimits.maxUsers !== -1 && usage.users.current > targetLimits.maxUsers)
-    violations.push(`users (${usage.users.current} > ${targetLimits.maxUsers})`);
-  if (targetLimits.maxOrders !== -1 && usage.orders.current > targetLimits.maxOrders)
-    violations.push(`orders (${usage.orders.current} > ${targetLimits.maxOrders})`);
-  if (targetLimits.maxInventoryItems !== -1 && usage.inventoryItems.current > targetLimits.maxInventoryItems)
-    violations.push(`inventory items (${usage.inventoryItems.current} > ${targetLimits.maxInventoryItems})`);
-  if (targetLimits.maxCustomers !== -1 && usage.customers.current > targetLimits.maxCustomers)
-    violations.push(`customers (${usage.customers.current} > ${targetLimits.maxCustomers})`);
-  if (targetLimits.storageLimit !== -1 && usage.storage.currentBytes > targetLimits.storageLimit)
-    violations.push(`storage (${Math.round(usage.storage.currentBytes / 1024 / 1024)} MB > ${Math.round(targetLimits.storageLimit / 1024 / 1024)} MB)`);
-
-  if (violations.length > 0) {
-    throw new AppError(
-      409,
-      `Cannot downgrade to ${newPlan}: current usage exceeds the plan limits for ${violations.join(', ')}. ` +
-        'Please reduce usage before downgrading.',
-      'USAGE_EXCEEDS_PLAN',
-    );
-  }
-
-  // Update Stripe subscription if applicable
-  if (org.stripeSubscriptionId && env.STRIPE_SECRET_KEY) {
-    const priceMap: Partial<Record<SubscriptionPlan, string | undefined>> = {
-      STARTER: env.STRIPE_PRICE_STARTER,
-      PRO:     env.STRIPE_PRICE_PRO,
-    };
-    const priceId = priceMap[newPlan];
-
-    if (priceId) {
-      try {
-        const stripe = new Stripe(env.STRIPE_SECRET_KEY, { apiVersion: '2025-02-24.acacia' });
-        const subscription = await stripe.subscriptions.retrieve(org.stripeSubscriptionId);
-        const itemId = subscription.items.data[0]?.id;
-        if (itemId) {
-          await stripe.subscriptions.update(org.stripeSubscriptionId, {
-            items:             [{ id: itemId, price: priceId }],
-            proration_behavior: 'create_prorations',
-          });
-        }
-      } catch (err) {
-        logger.error('Stripe downgrade failed', { err, orgId: orgDbId });
-        throw new AppError(502, 'Failed to update Stripe subscription. Please try again.', 'STRIPE_ERROR');
-      }
-    } else if (newPlan === 'FREE') {
-      // Cancels at period end on downgrade to free
-      try {
-        const stripe = new Stripe(env.STRIPE_SECRET_KEY, { apiVersion: '2025-02-24.acacia' });
-        await stripe.subscriptions.update(org.stripeSubscriptionId, { cancel_at_period_end: true });
-      } catch (err) {
-        logger.error('Stripe cancel-at-period-end failed', { err, orgId: orgDbId });
-      }
-    }
-  }
-
-  await prisma.$transaction(async (tx) => {
-    await tx.organization.update({
-      where: { id: orgDbId },
-      data:  { plan: newPlan, ...targetLimits },
-    });
-
-    await tx.activityLog.create({
-      data: {
-        action:        'UPDATED',
-        entityType:    'Organization',
-        entityId:      orgDbId,
-        entityLabel:   org.name,
-        description:   `Plan downgraded from ${currentPlan} to ${newPlan}`,
-        performedBy,
-        organizationId: orgDbId,
-      },
-    });
-  });
-
-  const ownerEmail = org.users[0]?.email;
-  if (ownerEmail) await sendPlanChangeEmail(ownerEmail, org.name, currentPlan, newPlan, false);
-
-  logger.info('Organisation downgraded', { orgId: orgDbId, from: currentPlan, to: newPlan });
+  logger.info('Subscription downgrade requested; awaiting Stripe reconciliation', { orgDbId, newPlan, performedBy });
 }

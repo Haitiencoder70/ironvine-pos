@@ -4,7 +4,8 @@ import { prisma } from '../lib/prisma';
 import { logger } from '../lib/logger';
 import { AppError } from '../middleware/errorHandler';
 import { env } from '../config/env';
-import { getPlanDbLimits, type PlanKey } from '../constants/plans';
+import { getPlanDbLimits } from '../constants/plans';
+import { currentOrderPeriod } from '../middleware/usage';
 import { validateSubdomain } from '../constants/subdomains';
 import { cacheService } from './cacheService';
 
@@ -111,11 +112,8 @@ export async function createOrganization(input: CreateOrganizationInput): Promis
   }
 
   const { organization, owner } = await prisma.$transaction(async (tx) => {
-    const trialEndsAt = plan === 'FREE'
-      ? new Date(Date.now() + 14 * 24 * 60 * 60 * 1000)
-      : null;
-
-    const planLimits = getPlanDbLimits(plan as PlanKey);
+    const trialEndsAt = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000);
+    const planLimits = getPlanDbLimits('FREE');
 
     const org = await tx.organization.create({
       data: {
@@ -123,7 +121,9 @@ export async function createOrganization(input: CreateOrganizationInput): Promis
         name,
         slug,
         subdomain: slug,
-        plan,
+        plan: 'FREE',
+        subscriptionStatus: 'trialing',
+        settings: { requestedPlan: plan },
         ...planLimits,
         ...(trialEndsAt && { trialEndsAt }),
       },
@@ -306,7 +306,7 @@ export async function getOrganizationUsage(orgDbId: string): Promise<OrgUsageRes
 
   const [userCount, orderCount, inventoryCount, customerCount, storageAgg] = await Promise.all([
     prisma.user.count({ where: { organizationId: orgDbId, isActive: true } }),
-    prisma.order.count({ where: { organizationId: orgDbId } }),
+    prisma.order.count({ where: { organizationId: orgDbId, createdAt: currentOrderPeriod() } }),
     prisma.inventoryItem.count({ where: { organizationId: orgDbId } }),
     prisma.customer.count({ where: { organizationId: orgDbId } }),
     prisma.image.aggregate({ _sum: { fileSize: true }, where: { organizationId: orgDbId } }),
