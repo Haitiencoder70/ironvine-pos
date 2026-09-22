@@ -2,6 +2,7 @@ import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import { clerkAuth } from '../middleware/auth';
 import { authorize } from '../middleware/authorize';
+import { withSystemDatabaseAccess } from '../middleware/systemDatabaseAccess';
 import {
   getCurrent,
   update,
@@ -29,8 +30,8 @@ const inviteLimiter = rateLimit({
 // ─── Public invite endpoints (no Clerk JWT required) ─────────────────────────
 // Mounted before clerkAuth in app.ts so unauthenticated invite-accept pages work.
 export const publicInviteRouter = Router();
-publicInviteRouter.get('/invites/:token',  inviteLimiter, getInviteDetails);
-publicInviteRouter.post('/invites/accept', inviteLimiter, clerkAuth, acceptInviteHandler);
+publicInviteRouter.get('/invites/:token',  inviteLimiter, withSystemDatabaseAccess('invitation', getInviteDetails));
+publicInviteRouter.post('/invites/accept', inviteLimiter, clerkAuth, withSystemDatabaseAccess('invitation', acceptInviteHandler));
 
 // ─── Authenticated router ─────────────────────────────────────────────────────
 export const organizationRouter = Router();

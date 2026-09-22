@@ -3,6 +3,7 @@ import { logger } from './logger';
 import { verifyToken } from '@clerk/express';
 import { prisma } from './prisma';
 import { env } from '../config/env';
+import { runWithSystemDatabaseAccess } from '../utils/tenantContext';
 
 let ioInstance: SocketIOServer | null = null;
 
@@ -20,7 +21,9 @@ export function initIO(io: SocketIOServer): void {
       const claims = payload as unknown as { sub: string; org_id?: string; o?: { id?: string }; exp: number };
       const clerkOrgId = claims.org_id ?? claims.o?.id;
       if (!clerkOrgId) throw new Error('Organization required');
-      const user = await prisma.user.findFirst({ where: { clerkUserId: claims.sub, isActive: true, organization: { clerkOrgId } }, select: { id: true } });
+      const user = await runWithSystemDatabaseAccess('socket-membership', () =>
+        prisma.user.findFirst({ where: { clerkUserId: claims.sub, isActive: true, organization: { clerkOrgId } }, select: { id: true } }),
+      );
       if (!user) throw new Error('Active membership required');
       socket.data['clerkUserId'] = claims.sub;
       socket.data['clerkOrgId'] = clerkOrgId;
@@ -66,7 +69,9 @@ export function emitToOrg(orgId: string, event: string, data: unknown): void {
   const server = ioInstance;
   void (async () => {
     const sockets = await server.in(`org:${orgId}`).fetchSockets();
-    const members = await prisma.user.findMany({ where: { organization: { clerkOrgId: orgId }, isActive: true }, select: { clerkUserId: true } });
+    const members = await runWithSystemDatabaseAccess('socket-membership', () =>
+      prisma.user.findMany({ where: { organization: { clerkOrgId: orgId }, isActive: true }, select: { clerkUserId: true } }),
+    );
     const active = new Set(members.map((member) => member.clerkUserId));
     for (const socket of sockets) {
       if (!active.has(String(socket.data['clerkUserId'])) || Number(socket.data['expiresAt']) <= Date.now()) socket.disconnect(true);

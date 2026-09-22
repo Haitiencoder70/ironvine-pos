@@ -1,4 +1,4 @@
-import { getCurrentOrganization } from '../utils/tenantContext';
+import { getCurrentOrganization, getSystemDatabaseAccessReason } from '../utils/tenantContext';
 import { logger } from '../lib/logger';
 
 /**
@@ -146,7 +146,11 @@ export const tenantIsolationExtension = {
 
       const ctx = getCurrentOrganization();
       if (!ctx) {
-        // No tenant context → background job / seed / test — pass through
+        // Test fixtures create their own rows without an HTTP request. At runtime,
+        // tenant-free work must enter through an explicitly named system scope.
+        if (process.env['NODE_ENV'] !== 'test' && !getSystemDatabaseAccessReason()) {
+          throw new Error(`Tenant context required for ${model}.${operation}`);
+        }
         return query(args);
       }
 

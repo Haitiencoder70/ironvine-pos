@@ -3,6 +3,8 @@ import { truncateAll } from './helpers/truncate';
 import { testPrisma } from './helpers/db';
 import { getPublicTracking, revokeTrackingToken, rotateTrackingToken } from '../services/trackingService';
 import { runWithTenantContext } from '../utils/tenantContext';
+import request from 'supertest';
+import { app } from '../app';
 
 beforeEach(truncateAll);
 afterAll(async () => { await testPrisma.$disconnect(); });
@@ -25,4 +27,19 @@ it('does not let another tenant rotate an order tracking capability', async () =
   await runWithTenantContext({ organizationId: other.clerkOrgId, organizationDbId: other.id }, async () => {
     await expect(rotateTrackingToken(other.id, order.id)).rejects.toMatchObject({ code: 'ORDER_NOT_FOUND' });
   });
+});
+
+it('serves public tracking through an explicit system database scope', async () => {
+  const org = await createOrg(); const customer = await createCustomer(org);
+  const order = await testPrisma.order.create({ data: { organizationId: org.id, customerId: customer.id, orderNumber: 'PUBLIC-1' } });
+  const token = await runWithTenantContext({ organizationId: org.clerkOrgId, organizationDbId: org.id }, () => rotateTrackingToken(org.id, order.id));
+  const previous = process.env['NODE_ENV'];
+  process.env['NODE_ENV'] = 'development';
+  try {
+    const response = await request(app).get(`/api/tracking/order/${token}`);
+    expect(response.status).toBe(200);
+    expect(response.body).toMatchObject({ data: { orderNumber: 'PUBLIC-1' } });
+  } finally {
+    process.env['NODE_ENV'] = previous;
+  }
 });

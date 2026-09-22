@@ -12,24 +12,27 @@ import {
 } from '../services/notificationService';
 import { resetMonthlyCounters } from '../services/analyticsService';
 import { Prisma } from '@prisma/client';
+import { runWithSystemDatabaseAccess } from '../utils/tenantContext';
 
 export async function runScheduledOnce(id: string, task: () => Promise<void>): Promise<boolean> {
-  try {
-    await prisma.scheduledJobRun.create({ data: { id } });
-  } catch (error) {
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') return false;
-    throw error;
-  }
-  try {
-    await task();
-    await prisma.scheduledJobRun.update({ where: { id }, data: { completedAt: new Date() } });
-    return true;
-  } catch (error) {
-    const failure = error instanceof Error ? error.message.slice(0, 2000) : String(error).slice(0, 2000);
-    await prisma.scheduledJobRun.update({ where: { id }, data: { failure } });
-    logger.error('[jobs] scheduled job failed; operator review required', { id, failure });
-    return false;
-  }
+  return runWithSystemDatabaseAccess('scheduled-job', async () => {
+    try {
+      await prisma.scheduledJobRun.create({ data: { id } });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') return false;
+      throw error;
+    }
+    try {
+      await task();
+      await prisma.scheduledJobRun.update({ where: { id }, data: { completedAt: new Date() } });
+      return true;
+    } catch (error) {
+      const failure = error instanceof Error ? error.message.slice(0, 2000) : String(error).slice(0, 2000);
+      await prisma.scheduledJobRun.update({ where: { id }, data: { failure } });
+      logger.error('[jobs] scheduled job failed; operator review required', { id, failure });
+      return false;
+    }
+  });
 }
 
 const utcDay = (): string => new Date().toISOString().slice(0, 10);

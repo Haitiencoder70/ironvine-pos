@@ -1,7 +1,7 @@
 import { Request, Response } from 'express';
 import { authorize } from '../middleware/authorize';
 import { tenantIsolationExtension } from '../middleware/tenantIsolation';
-import { runWithTenantContext } from '../utils/tenantContext';
+import { runWithSystemDatabaseAccess, runWithTenantContext } from '../utils/tenantContext';
 
 const mockFindUser = jest.fn();
 jest.mock('../lib/prisma', () => ({ prisma: { user: { findFirst: (...args: unknown[]) => mockFindUser(...args) }, activityLog: { create: jest.fn() } } }));
@@ -39,4 +39,25 @@ test('tenant projections are allowed and receive the scoped selector', async () 
     tenantIsolationExtension.$allModels.$allOperations({ model: 'User', operation: 'findMany', args: { select: { organizationId: true } }, query }),
   );
   expect(query).toHaveBeenCalledWith({ select: { organizationId: true }, where: { organizationId: 'tenant' } });
+});
+
+test('tenant-owned queries require an explicit scope outside test fixtures', async () => {
+  const previous = process.env['NODE_ENV'];
+  process.env['NODE_ENV'] = 'development';
+  const query = jest.fn().mockResolvedValue([]);
+  try {
+    await expect(tenantIsolationExtension.$allModels.$allOperations({
+      model: 'User', operation: 'findMany', args: {}, query,
+    })).rejects.toThrow('Tenant context required');
+    expect(query).not.toHaveBeenCalled();
+
+    await runWithSystemDatabaseAccess('scheduled-job', () =>
+      tenantIsolationExtension.$allModels.$allOperations({
+        model: 'User', operation: 'findMany', args: {}, query,
+      }),
+    );
+    expect(query).toHaveBeenCalledTimes(1);
+  } finally {
+    process.env['NODE_ENV'] = previous;
+  }
 });

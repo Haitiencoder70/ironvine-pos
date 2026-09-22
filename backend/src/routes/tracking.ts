@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import { getOrderTrackingStatus } from '../controllers/trackingController';
+import { withSystemDatabaseAccess } from '../middleware/systemDatabaseAccess';
 
 const router = Router();
 
@@ -13,6 +14,6 @@ const trackingLimiter = rateLimit({
   legacyHeaders: false,
 });
 
-router.get('/order/:token', trackingLimiter, getOrderTrackingStatus);
+router.get('/order/:token', trackingLimiter, withSystemDatabaseAccess('public-tracking', getOrderTrackingStatus));
 
 export { router as trackingRouter };
