@@ -26,6 +26,8 @@ export async function truncateAll(): Promise<void> {
       "customers",
       "vendors",
       "billing_history",
+      "mutation_receipts",
+      "scheduled_job_runs",
       "usage_events",
       "usage_metrics",
       "activity_logs",

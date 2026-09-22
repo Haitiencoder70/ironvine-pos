@@ -11,6 +11,29 @@ import {
   notifyUsageReport,
 } from '../services/notificationService';
 import { resetMonthlyCounters } from '../services/analyticsService';
+import { Prisma } from '@prisma/client';
+
+export async function runScheduledOnce(id: string, task: () => Promise<void>): Promise<boolean> {
+  try {
+    await prisma.scheduledJobRun.create({ data: { id } });
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') return false;
+    throw error;
+  }
+  try {
+    await task();
+    await prisma.scheduledJobRun.update({ where: { id }, data: { completedAt: new Date() } });
+    return true;
+  } catch (error) {
+    const failure = error instanceof Error ? error.message.slice(0, 2000) : String(error).slice(0, 2000);
+    await prisma.scheduledJobRun.update({ where: { id }, data: { failure } });
+    logger.error('[jobs] scheduled job failed; operator review required', { id, failure });
+    return false;
+  }
+}
+
+const utcDay = (): string => new Date().toISOString().slice(0, 10);
+const utcMonth = (): string => new Date().toISOString().slice(0, 7);
 
 // ─── Trial ending check (daily at 09:00 UTC) ─────────────────────────────────
 
@@ -107,31 +130,36 @@ async function sendWeeklyUsageReports(): Promise<void> {
 // ─── Bootstrap ────────────────────────────────────────────────────────────────
 
 export function startScheduledJobs(): void {
+  const run = (id: string, task: () => Promise<void>): void => {
+    void runScheduledOnce(id, task).catch(error => {
+      logger.error('[jobs] scheduled job could not be claimed', { id, error });
+    });
+  };
   // Daily at 09:00 UTC
   cron.schedule('0 9 * * *', () => {
-    void checkTrialsEnding();
+    run(`trials:${utcDay()}`, checkTrialsEnding);
   });
 
   // Daily at 10:00 UTC
   cron.schedule('0 10 * * *', () => {
-    void checkPlanLimits();
+    run(`limits:${utcDay()}`, checkPlanLimits);
   });
 
   // Every Monday at 08:00 UTC
   cron.schedule('0 8 * * 1', () => {
-    void sendWeeklyUsageReports();
+    run(`usage:${utcDay()}`, sendWeeklyUsageReports);
   });
 
   // 1st of each month at 00:05 UTC — snapshot monthly counters
   cron.schedule('5 0 1 * *', () => {
-    void (async () => {
+    run(`monthly:${utcMonth()}`, async () => {
       logger.info('[jobs] snapshotMonthlyCounters start');
       const orgs = await prisma.organization.findMany({ select: { id: true } });
       for (const org of orgs) {
         await resetMonthlyCounters(org.id);
       }
       logger.info(`[jobs] snapshotMonthlyCounters done for ${orgs.length} orgs`);
-    })();
+    });
   });
 
   logger.info('[jobs] Scheduled jobs registered (trials, limits, usage reports, monthly snapshots)');

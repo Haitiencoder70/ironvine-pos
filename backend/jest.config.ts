@@ -3,17 +3,16 @@ import type { Config } from 'jest';
 const config: Config = {
   preset: 'ts-jest',
   testEnvironment: 'node',
-  rootDir: 'src',
-  testMatch: ['**/tests/**/*.test.ts'],
-  setupFilesAfterEnv: [],
-  globalSetup: '../jest.global-setup.ts',
-  globalTeardown: '../jest.global-teardown.ts',
+  rootDir: '.',
+  testMatch: ['**/src/tests/**/*.test.ts'],
+  setupFiles: ['<rootDir>/test/environment.cjs'],
+  setupFilesAfterEnv: ['<rootDir>/test/cleanup.ts'],
   moduleNameMapper: {
-    '^@/(.*)$': '<rootDir>/$1',
-    '^@aws-sdk/(.*)$': '<rootDir>/tests/mocks/aws-sdk.ts',
+    '^@/(.*)$': '<rootDir>/src/$1',
+    '^@aws-sdk/(.*)$': '<rootDir>/src/tests/mocks/aws-sdk.ts',
   },
   testTimeout: 30000,
-  forceExit: true,
+  maxWorkers: 1,
   clearMocks: true,
 };
 

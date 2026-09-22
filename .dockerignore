@@ -1,0 +1,12 @@
+.git
+.github
+.claude
+.planning
+**/node_modules
+**/dist
+**/coverage
+**/.env*
+**/tmp
+playwright-report
+test-results
+*.log

@@ -19,6 +19,9 @@ import { env } from './config/env';
 import { errorHandler } from './middleware/errorHandler';
 import { clerkAuth, requireAuth } from './middleware/auth';
 import { injectTenant } from './middleware/tenant';
+import { requireActiveMembership } from './middleware/authorize';
+import { checkSubscriptionWriteAccess } from './middleware/usage';
+import { mutationReplay } from './middleware/mutationReplay';
 import { sanitizeInput } from './middleware/sanitize';
 import { authLimiter, uploadLimiter } from './middleware/rateLimiter';
 
@@ -223,6 +226,9 @@ app.use('/api/organizations', organizationsRouter);
 // the entire downstream handler chain runs inside the correct ALS store.
 app.use('/api', requireAuth);
 app.use('/api', injectTenant);
+app.use('/api', requireActiveMembership);
+app.use('/api', mutationReplay);
+app.use('/api', checkSubscriptionWriteAccess);
 app.use('/api', orgRateLimiter);
 app.use('/api', requestTimer);
 

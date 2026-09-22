@@ -2,7 +2,6 @@
 # Stage 1: Build & Dependencies
 # -------------------------
 FROM node:22-alpine AS builder
-LABEL build="2026-04-20-v3-fresh"
 
 WORKDIR /app
 
@@ -43,6 +42,9 @@ ENV VITE_ENABLE_TENANT_SUBDOMAINS=$VITE_ENABLE_TENANT_SUBDOMAINS
 
 RUN cd frontend && npm run build
 
+# Runtime dependencies only. Migration tooling runs in the protected release job.
+RUN cd backend && npm prune --omit=dev
+
 # -------------------------
 # Stage 2: Production Runtime
 # -------------------------
@@ -50,24 +52,26 @@ FROM node:22-alpine AS runner
 
 WORKDIR /app
 
-# Install openssl for Prisma in production
-RUN apk add --no-cache openssl
+# PostgreSQL client supports scheduled verified backups; tini forwards shutdown signals.
+RUN apk add --no-cache openssl postgresql-client tini
 
 # Set environment
 ENV NODE_ENV=production
 
 # Copy built backend
-COPY --from=builder /app/backend/package*.json ./backend/
-COPY --from=builder /app/backend/node_modules ./backend/node_modules
-COPY --from=builder /app/backend/dist ./backend/dist
-COPY --from=builder /app/backend/prisma ./backend/prisma
+COPY --chown=node:node --from=builder /app/backend/package*.json ./backend/
+COPY --chown=node:node --from=builder /app/backend/node_modules ./backend/node_modules
+COPY --chown=node:node --from=builder /app/backend/dist ./backend/dist
+COPY --chown=node:node --from=builder /app/backend/prisma ./backend/prisma
 
 # Copy built frontend
-COPY --from=builder /app/frontend/dist ./frontend/dist
+COPY --chown=node:node --from=builder /app/frontend/dist ./frontend/dist
 
 # Expose port
 EXPOSE 3001
 
 # Start the server using the backend directory
 WORKDIR /app/backend
-CMD ["sh", "-c", "export NODE_ENV=production && export DIRECT_URL=$(node -e \"console.log((process.env.DATABASE_URL || '').replace('-pooler', '').replace('&pgbouncer=true', '').replace('?pgbouncer=true', '?'))\") && npx prisma migrate deploy && npm run start:prod"]
+USER node
+ENTRYPOINT ["/sbin/tini", "--"]
+CMD ["node", "dist/index.js"]

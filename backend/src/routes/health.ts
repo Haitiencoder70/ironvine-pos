@@ -29,7 +29,6 @@ healthRouter.get('/', async (_req, res) => {
     checks['redis'] = 'unavailable';
   }
 
-  // Always return 200 so the frontend doesn't show the "offline" banner.
-  // A degraded database will be surfaced in the response body for diagnostics.
-  res.status(200).json(checks);
+  // Database readiness determines whether this replica can receive traffic.
+  res.status(checks['database'] === 'healthy' ? 200 : 503).json(checks);
 });

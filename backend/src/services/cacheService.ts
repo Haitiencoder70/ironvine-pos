@@ -1,7 +1,7 @@
 import { createClient, RedisClientType } from 'redis';
 import { logger } from '../lib/logger';
 
-const REDIS_URL = process.env['REDIS_URL'] ?? 'redis://localhost:6379';
+const REDIS_URL = process.env['REDIS_URL'];
 
 let client: RedisClientType | null = null;
 
@@ -29,7 +29,7 @@ function initRedis(): void {
   });
 }
 
-initRedis();
+if (REDIS_URL) initRedis();
 
 // Usable only when connected and ready; null means "no cache", and every
 // caller already treats null as "skip the cache and continue".
@@ -38,6 +38,10 @@ function getClient(): RedisClientType | null {
 }
 
 export const cacheService = {
+  async close(): Promise<void> {
+    if (client?.isOpen) await client.quit();
+    client = null;
+  },
   async get<T>(key: string): Promise<T | null> {
     const redis = getClient();
     if (!redis) return null;
