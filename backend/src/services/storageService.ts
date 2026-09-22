@@ -1,4 +1,5 @@
-import { S3Client, PutObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
+import { S3Client, PutObjectCommand, DeleteObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { logger } from '../lib/logger';
 import { AppError } from '../middleware/errorHandler';
 import { env } from '../config/env';
@@ -6,6 +7,7 @@ import { env } from '../config/env';
 // ─── Configuration ────────────────────────────────────────────────────────────────
 
 const S3_BUCKET = env.S3_BUCKET;
+const S3_PRIVATE_BUCKET = env.S3_PRIVATE_BUCKET;
 const S3_REGION = env.S3_REGION;
 const S3_ACCESS_KEY = env.S3_ACCESS_KEY;
 const S3_SECRET_KEY = env.S3_SECRET_KEY;
@@ -27,15 +29,20 @@ const s3Client = new S3Client({
 
 // ─── Service ──────────────────────────────────────────────────────────────────────
 
+export interface StoredObject { key: string; url: string | null; bytes: number }
+
 export async function uploadFile(
   path: string,
   buffer: Buffer,
   contentType: string,
-): Promise<string> {
+  visibility: 'public' | 'private' = 'public',
+): Promise<StoredObject> {
   try {
+    const bucket = visibility === 'private' ? S3_PRIVATE_BUCKET : S3_BUCKET;
+    if (!bucket) throw new AppError(503, `${visibility === 'private' ? 'Private' : 'Public'} object storage is not configured`, 'STORAGE_NOT_CONFIGURED');
     await s3Client.send(
       new PutObjectCommand({
-        Bucket: S3_BUCKET,
+        Bucket: bucket,
         Key: path,
         Body: buffer,
         ContentType: contentType,
@@ -45,37 +52,36 @@ export async function uploadFile(
     );
 
     const baseUrl = S3_PUBLIC_URL || S3_ENDPOINT || `https://${S3_BUCKET}.s3.${S3_REGION}.amazonaws.com`;
-    return `${baseUrl}/${path}`;
+    return { key: path, url: visibility === 'public' ? `${baseUrl}/${path}` : null, bytes: buffer.length };
   } catch (error) {
     logger.error('S3 upload failed', { path, error });
     throw new AppError(500, 'Failed to upload file to storage');
   }
 }
 
-export async function deleteFile(url: string): Promise<void> {
+export async function deleteFile(keyOrUrl: string, visibility: 'public' | 'private' = 'public'): Promise<void> {
   try {
-    // Extract key from URL
-    const baseUrl = S3_ENDPOINT || `https://${S3_BUCKET}.s3.${S3_REGION}.amazonaws.com`;
-    const key = url.replace(`${baseUrl}/`, '');
-
-    if (!key || key === url) {
-      // If it's not our S3 URL, it might be an old Vercel Blob URL or a placeholder
-      if (url.includes('vercel-storage.com')) {
-        logger.warn('Attempted to delete a Vercel Blob file via S3 service. Skipping.');
-        return;
-      }
-      logger.warn('Invalid S3 URL provided for deletion', { url });
-      return;
-    }
+    const bucket = visibility === 'private' ? S3_PRIVATE_BUCKET : S3_BUCKET;
+    if (!bucket) throw new AppError(503, 'Object storage is not configured', 'STORAGE_NOT_CONFIGURED');
+    const knownBases = [S3_PUBLIC_URL, S3_ENDPOINT, `https://${S3_BUCKET}.s3.${S3_REGION}.amazonaws.com`].filter((value): value is string => !!value);
+    const matchingBase = knownBases.find(base => keyOrUrl.startsWith(`${base}/`));
+    const key = matchingBase ? keyOrUrl.slice(matchingBase.length + 1) : keyOrUrl.includes('://') ? '' : keyOrUrl;
+    if (!key) throw new AppError(409, 'Legacy object location cannot be deleted safely; migrate its storage key first.', 'STORAGE_KEY_REQUIRED');
 
     await s3Client.send(
       new DeleteObjectCommand({
-        Bucket: S3_BUCKET,
+        Bucket: bucket,
         Key: key,
       }),
     );
   } catch (error) {
-    logger.error('S3 deletion failed', { url, error });
-    // We don't necessarily throw here to avoid blocking the database deletion
+    logger.error('S3 deletion failed', { keyOrUrl, error });
+    if (error instanceof AppError) throw error;
+    throw new AppError(502, 'Storage deletion failed; the database record was retained.', 'STORAGE_DELETE_FAILED');
   }
+}
+
+export async function getSignedObjectUrl(key: string, expiresInSeconds = 300): Promise<string> {
+  if (!S3_PRIVATE_BUCKET) throw new AppError(503, 'Private object storage is not configured', 'STORAGE_NOT_CONFIGURED');
+  return getSignedUrl(s3Client, new GetObjectCommand({ Bucket: S3_PRIVATE_BUCKET, Key: key }), { expiresIn: expiresInSeconds });
 }

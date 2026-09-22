@@ -5,6 +5,7 @@ import {
   uploadImageHandler,
   deleteImageHandler,
   getByEntityHandler,
+  getPrivateContentHandler,
   setPrimaryHandler,
   reorderHandler,
   getGarmentImageHandler,
@@ -31,10 +32,12 @@ imagesRouter.get(
 
 // ─── Entity Images ────────────────────────────────────────────────────────────
 
+imagesRouter.get('/content/:id', authorize('orders:view'), getPrivateContentHandler);
+
 // GET /api/images/:entityType/:entityId  — e.g. /api/images/order/clxxx
 imagesRouter.get(
   '/:entityType/:entityId',
-  authorize('products:view'),
+  (req, res, next) => authorize(req.params['entityType'] === 'order' ? 'orders:view' : 'products:view')(req, res, next),
   getByEntityHandler,
 );
 

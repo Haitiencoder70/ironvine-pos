@@ -10,6 +10,7 @@ import {
   getImagesForEntity,
   setPrimaryImage,
   reorderImages,
+  getPrivateImageContentUrl,
   getGarmentImage,
   getPlaceholderSvg,
 } from '../services/imageService';
@@ -49,7 +50,7 @@ const UploadBodySchema = z.object({
 });
 
 const ReorderBodySchema = z.object({
-  imageIds: z.array(z.string().cuid()).min(1).max(50),
+  imageIds: z.array(z.union([z.string().uuid(), z.string().cuid()])).min(1).max(50),
 });
 
 const GarmentQuerySchema = z.object({
@@ -140,6 +141,16 @@ export const getByEntityHandler = async (
   } catch (err) {
     next(err);
   }
+};
+
+export const getPrivateContentHandler = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const authReq = req as AuthenticatedRequest;
+    const variant = req.query['variant'] === 'thumbnail' ? 'thumbnail' : 'full';
+    const url = await getPrivateImageContentUrl(authReq.organizationDbId!, req.params['id'] as string, variant);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.redirect(302, url);
+  } catch (error) { next(error); }
 };
 
 export const setPrimaryHandler = async (

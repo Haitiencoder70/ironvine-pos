@@ -23,6 +23,7 @@ import {
   ArrowPathIcon,
   ClipboardDocumentListIcon,
   QrCodeIcon,
+  LinkIcon,
   PhotoIcon,
   CameraIcon,
 } from '@heroicons/react/24/outline';
@@ -49,6 +50,7 @@ import { subscribeToOrders } from '../../services/socket';
 import confetti from 'canvas-confetti';
 import type { JSX } from 'react';
 import type { OrderStatus, OrderPriority } from '../../types';
+import { orderApi } from '../../services/api';
 
 // ─── Constants ─────────────────────────────────────────────────────────────────
 
@@ -283,6 +285,18 @@ export function OrderDetailPage(): JSX.Element {
     window.print();
   }, []);
 
+  const handleTrackingLink = useCallback(async () => {
+    if (!id) return;
+    try {
+      const result = await orderApi.createTrackingLink(id);
+      const link = new URL(result.data.path, window.location.origin).toString();
+      await navigator.clipboard.writeText(link);
+      toast.success('A new customer tracking link was copied. Previous links are revoked.');
+    } catch {
+      toast.error('Could not create a tracking link');
+    }
+  }, [id]);
+
   // ── Loading / Error states ─────────────────────────────────────────────────
 
   if (isLoading) return <OrderDetailSkeleton />;
@@ -377,6 +391,14 @@ export function OrderDetailPage(): JSX.Element {
                     >
                       <PencilSquareIcon className="h-4 w-4 text-slate-500" />
                       Edit Order
+                    </button>
+                  )}
+                </MenuItem>
+                <MenuItem>
+                  {({ focus }) => (
+                    <button onClick={() => void handleTrackingLink()} className={clsx('flex w-full items-center gap-3 px-4 py-3 text-sm text-slate-300 min-h-[44px] transition-colors', focus && 'bg-white/[0.08]')}>
+                      <LinkIcon className="h-4 w-4 text-slate-500" />
+                      Copy Tracking Link
                     </button>
                   )}
                 </MenuItem>

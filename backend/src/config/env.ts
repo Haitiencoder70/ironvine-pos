@@ -13,6 +13,7 @@ const envSchema = z.object({
   STRIPE_PRICE_ENTERPRISE: z.string().min(1).optional(),
   RESEND_API_KEY: z.string().min(1).optional(),
   S3_BUCKET: z.string().min(1).optional(),
+  S3_PRIVATE_BUCKET: z.string().min(1).optional(),
   S3_REGION: z.string().min(1).default('us-east-1'),
   S3_ACCESS_KEY: z.string().min(1).optional(),
   S3_SECRET_KEY: z.string().min(1).optional(),
@@ -29,6 +30,7 @@ const envSchema = z.object({
     'STRIPE_WEBHOOK_SECRET',
     'RESEND_API_KEY',
     'S3_BUCKET',
+    'S3_PRIVATE_BUCKET',
     'S3_ACCESS_KEY',
     'S3_SECRET_KEY',
     'S3_ENDPOINT',
@@ -44,6 +46,9 @@ const envSchema = z.object({
         message: `${key} is required in production`,
       });
     }
+  }
+  if (value.S3_BUCKET && value.S3_PRIVATE_BUCKET && value.S3_BUCKET === value.S3_PRIVATE_BUCKET) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['S3_PRIVATE_BUCKET'], message: 'Private storage must use a separate bucket' });
   }
 });
 

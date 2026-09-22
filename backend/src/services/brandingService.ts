@@ -102,7 +102,8 @@ export async function uploadBrandingAsset(
   const ext = file.originalname.split('.').pop() ?? (type === 'favicon' ? 'ico' : 'png');
   const path = `branding/${orgId}/${type}.${ext}`;
 
-  const assetUrl = await uploadFile(path, file.buffer, file.mimetype);
+  const stored = await uploadFile(path, file.buffer, file.mimetype);
+  const assetUrl = stored.url!;
 
   const field = type === 'logo' ? 'logoUrl' : 'faviconUrl';
   await prisma.organization.update({

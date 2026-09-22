@@ -1,7 +1,5 @@
-jest.mock('@aws-sdk/client-s3', () => ({
-  S3Client: jest.fn().mockImplementation(() => ({
-    send: jest.fn().mockResolvedValue({}),
-  })),
-  PutObjectCommand: jest.fn(),
-  DeleteObjectCommand: jest.fn(),
-}));
+export class S3Client {
+  send = jest.fn(async () => ({}));
+}
+export class PutObjectCommand { constructor(public readonly input: unknown) {} }
+export class DeleteObjectCommand { constructor(public readonly input: unknown) {} }

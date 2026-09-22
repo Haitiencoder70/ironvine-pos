@@ -13,6 +13,6 @@ const trackingLimiter = rateLimit({
   legacyHeaders: false,
 });
 
-router.get('/order/:id', trackingLimiter, getOrderTrackingStatus);
+router.get('/order/:token', trackingLimiter, getOrderTrackingStatus);
 
 export { router as trackingRouter };

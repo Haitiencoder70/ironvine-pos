@@ -1,12 +1,12 @@
 import { Image, ImageType, GarmentType } from '@prisma/client';
-import { uploadFile, deleteFile } from './storageService';
+import { uploadFile, deleteFile, getSignedObjectUrl } from './storageService';
+import sharp from 'sharp';
+import { randomUUID } from 'node:crypto';
 import { prisma } from '../lib/prisma';
 import { logger } from '../lib/logger';
 import { AppError } from '../middleware/errorHandler';
 import {
   validateImageFile,
-  resizeImage,
-  optimizeImage,
   generateColoredPlaceholder,
 } from '../utils/imageProcessing';
 
@@ -39,7 +39,6 @@ export async function uploadImage(input: UploadImageInput): Promise<Image> {
     buffer,
     originalName,
     mimeType,
-    fileSize,
     imageType,
     entityType,
     entityId,
@@ -49,26 +48,37 @@ export async function uploadImage(input: UploadImageInput): Promise<Image> {
     createdBy,
   } = input;
 
-  validateImageFile(mimeType, fileSize);
+  validateImageFile(mimeType, buffer.length);
+  await assertEntityOwnership(organizationId, entityType, entityId);
 
-  // Skip sharp processing for SVGs — store as-is
-  let optimizedBuffer = buffer;
-  let width: number | undefined;
-  let height: number | undefined;
-  let thumbnailUrl: string | undefined;
-
-  if (mimeType !== 'image/svg+xml') {
-    const optimized = await optimizeImage(buffer, mimeType);
-    optimizedBuffer = optimized.buffer;
-    width = optimized.width;
-    height = optimized.height;
-
-    const thumbBuffer = await resizeImage(optimizedBuffer, 400);
-    const thumbBlobUrl = await uploadFile(buildStoragePath(organizationId, entityType, entityId, originalName, 'thumb'), thumbBuffer, mimeType);
-    thumbnailUrl = thumbBlobUrl;
+  let metadata: { format?: string; width?: number; height?: number };
+  try {
+    metadata = await sharp(buffer, { limitInputPixels: 40_000_000 }).metadata();
+  } catch {
+    throw new AppError(400, 'The uploaded bytes are not a valid supported image.', 'INVALID_IMAGE');
   }
+  if (!metadata.format || !['jpeg', 'png', 'webp', 'svg'].includes(metadata.format)) {
+    throw new AppError(400, 'The uploaded bytes are not a valid supported image.', 'INVALID_IMAGE');
+  }
+  const width = metadata.width;
+  const height = metadata.height;
+  const optimizedBuffer = await sharp(buffer, { limitInputPixels: 40_000_000 }).rotate().resize({ width: 2400, height: 2400, fit: 'inside', withoutEnlargement: true }).webp({ quality: 86 }).toBuffer();
+  const thumbBuffer = await sharp(optimizedBuffer).resize({ width: 400, height: 400, fit: 'inside', withoutEnlargement: true }).webp({ quality: 80 }).toBuffer();
+  const isPrivate = entityType === 'order';
+  const visibility = isPrivate ? 'private' as const : 'public' as const;
+  const imageId = randomUUID();
+  const mainPath = buildStoragePath(organizationId, entityType, entityId, imageId, 'full');
+  const thumbPath = buildStoragePath(organizationId, entityType, entityId, imageId, 'thumb');
+  let mainObject: Awaited<ReturnType<typeof uploadFile>> | undefined;
+  let thumbObject: Awaited<ReturnType<typeof uploadFile>> | undefined;
 
-  const mainBlobUrl = await uploadFile(buildStoragePath(organizationId, entityType, entityId, originalName, 'full'), optimizedBuffer, mimeType);
+  try {
+    mainObject = await uploadFile(mainPath, optimizedBuffer, 'image/webp', visibility);
+    thumbObject = await uploadFile(thumbPath, thumbBuffer, 'image/webp', visibility);
+  } catch (error) {
+    if (mainObject) await deleteFile(mainObject.key, visibility).catch(() => undefined);
+    throw error;
+  }
 
   // Determine display order (append after existing images for this entity)
   const existingCount = await prisma.image.count({
@@ -78,14 +88,30 @@ export async function uploadImage(input: UploadImageInput): Promise<Image> {
   // First image for entity is primary by default
   const isPrimary = existingCount === 0;
 
-  const image = await prisma.image.create({
-    data: {
+  try {
+    const image = await prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM organizations WHERE id = ${organizationId} FOR UPDATE`;
+      const org = await tx.organization.findUnique({ where: { id: organizationId }, select: { storageLimit: true } });
+      if (!org) throw new AppError(404, 'Organization not found', 'ORG_NOT_FOUND');
+      const [usage] = await tx.$queryRaw<Array<{ bytes: bigint }>>`
+        SELECT COALESCE(SUM(CASE WHEN "storedBytes" > 0 THEN "storedBytes" ELSE "fileSize" END), 0)::bigint AS bytes
+        FROM images WHERE "organizationId" = ${organizationId}
+      `;
+      const storedBytes = mainObject!.bytes + thumbObject!.bytes;
+      if (Number(usage?.bytes ?? 0) + storedBytes > org.storageLimit) {
+        throw new AppError(402, 'Storage quota exceeded. Delete files or upgrade your plan.', 'STORAGE_LIMIT_REACHED');
+      }
+      return tx.image.create({ data: {
+      id: imageId,
       organizationId,
-      url: mainBlobUrl,
-      thumbnailUrl,
+      url: isPrivate ? `/api/images/content/${imageId}` : mainObject!.url!,
+      thumbnailUrl: isPrivate ? `/api/images/content/${imageId}?variant=thumbnail` : thumbObject!.url!,
+      storageKey: mainObject!.key,
+      thumbnailStorageKey: thumbObject!.key,
+      storedBytes,
       fileName: originalName,
-      fileSize,
-      mimeType,
+      fileSize: buffer.length,
+      mimeType: 'image/webp',
       width,
       height,
       imageType,
@@ -97,11 +123,15 @@ export async function uploadImage(input: UploadImageInput): Promise<Image> {
       isPrimary,
       designPlacement,
       createdBy,
-    },
-  });
+    } });
+    });
 
-  logger.info('Image uploaded', { imageId: image.id, organizationId, entityType, entityId });
-  return image;
+    logger.info('Image uploaded', { imageId: image.id, organizationId, entityType, entityId });
+    return isPrivate ? withSignedUrls(image) : image;
+  } catch (error) {
+    await Promise.allSettled([deleteFile(mainObject.key, visibility), deleteFile(thumbObject.key, visibility)]);
+    throw error;
+  }
 }
 
 // ─── Delete ───────────────────────────────────────────────────────────────────
@@ -116,9 +146,11 @@ export async function deleteImage(organizationId: string, imageId: string): Prom
   }
 
   // Delete from storage
-  await deleteFile(image.url);
-  if (image.thumbnailUrl) {
-    await deleteFile(image.thumbnailUrl);
+  const mainVisibility = image.entityType === 'order' && image.storageKey ? 'private' as const : 'public' as const;
+  await deleteFile(image.storageKey ?? image.url, mainVisibility);
+  if (image.thumbnailStorageKey || image.thumbnailUrl) {
+    const thumbnailVisibility = image.entityType === 'order' && image.thumbnailStorageKey ? 'private' as const : 'public' as const;
+    await deleteFile(image.thumbnailStorageKey ?? image.thumbnailUrl!, thumbnailVisibility);
   }
 
   await prisma.image.delete({ where: { id: imageId } });
@@ -144,10 +176,19 @@ export async function getImagesForEntity(
   entityType: string,
   entityId: string,
 ): Promise<Image[]> {
-  return prisma.image.findMany({
+  await assertEntityOwnership(organizationId, entityType, entityId);
+  const images = await prisma.image.findMany({
     where: { organizationId, entityType, entityId },
     orderBy: [{ isPrimary: 'desc' }, { displayOrder: 'asc' }],
   });
+  return Promise.all(images.map(image => image.entityType === 'order' ? withSignedUrls(image) : image));
+}
+
+export async function getPrivateImageContentUrl(organizationId: string, imageId: string, variant: 'full' | 'thumbnail'): Promise<string> {
+  const image = await prisma.image.findFirst({ where: { id: imageId, organizationId, entityType: 'order' } });
+  const key = variant === 'thumbnail' ? image?.thumbnailStorageKey : image?.storageKey;
+  if (!key) throw new AppError(404, 'Image not found', 'IMAGE_NOT_FOUND');
+  return getSignedObjectUrl(key);
 }
 
 // ─── Set Primary ─────────────────────────────────────────────────────────────
@@ -258,9 +299,25 @@ function buildStoragePath(
   fileName: string,
   variant: 'full' | 'thumb',
 ): string {
-  const timestamp = Date.now();
-  const ext = fileName.split('.').pop() ?? 'jpg';
-  return `${organizationId}/${entityType}/${entityId}/${variant}-${timestamp}.${ext}`;
+  return `${organizationId}/${entityType}/${entityId}/${variant}-${fileName}.webp`;
+}
+
+async function assertEntityOwnership(organizationId: string, entityType: string, entityId: string): Promise<void> {
+  const entity = entityType === 'order'
+    ? await prisma.order.findFirst({ where: { id: entityId, organizationId }, select: { id: true } })
+    : entityType === 'product'
+      ? await prisma.product.findFirst({ where: { id: entityId, organizationId }, select: { id: true } })
+      : null;
+  if (!entity) throw new AppError(404, 'Upload target not found in this organization.', 'ENTITY_NOT_FOUND');
+}
+
+async function withSignedUrls(image: Image): Promise<Image> {
+  if (!image.storageKey) return image;
+  return {
+    ...image,
+    url: await getSignedObjectUrl(image.storageKey),
+    thumbnailUrl: image.thumbnailStorageKey ? await getSignedObjectUrl(image.thumbnailStorageKey) : null,
+  };
 }
 
 /**
