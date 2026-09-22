@@ -1,4 +1,6 @@
 import crypto from 'crypto';
+import { clerkClient } from '@clerk/express';
+import { clerkRole } from './membershipService';
 import { Resend } from 'resend';
 import { OrganizationInvite, UserRole } from '@prisma/client';
 import { prisma } from '../lib/prisma';
@@ -108,7 +110,9 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;b
 // ─── inviteUser ───────────────────────────────────────────────────────────────
 
 export async function inviteUser(input: InviteUserInput): Promise<{ invite: OrganizationInvite; inviteLink: string }> {
-  const { organizationId, email, role, invitedByClerkUserId } = input;
+  const { organizationId, role, invitedByClerkUserId } = input;
+  const email = input.email.trim().toLowerCase();
+  if (!['ADMIN', 'MANAGER', 'STAFF', 'VIEWER'].includes(role)) throw new AppError(400, 'Invalid invitation role.', 'INVALID_ROLE');
 
   const org = await prisma.organization.findUnique({
     where:  { id: organizationId },
@@ -208,65 +212,50 @@ export async function acceptInvite(input: AcceptInviteInput): Promise<AcceptInvi
     include: { organization: { select: { id: true, name: true, emailFromName: true, emailFromAddress: true } } },
   });
 
-  if (!invite)                          throw new AppError(404, 'Invite not found.',                     'INVITE_NOT_FOUND');
-  if (invite.acceptedAt)                throw new AppError(410, 'This invitation has already been used.', 'INVITE_USED');
-  if (invite.expiresAt < new Date())    throw new AppError(410, 'This invitation has expired.',           'INVITE_EXPIRED');
-
+  if (!invite) throw new AppError(404, 'Invite not found.', 'INVITE_NOT_FOUND');
+  const profile = await clerkClient.users.getUser(clerkUserId);
+  if (!profile.emailAddresses.some((email) => email.verification?.status === 'verified' && email.emailAddress.toLowerCase() === invite.email.toLowerCase())) {
+    throw new AppError(403, 'Sign in with the verified invited email.', 'INVITE_EMAIL_MISMATCH');
+  }
   const orgId = invite.organizationId;
-
-  // Check if a User row already exists (e.g. rejoining after removal)
-  const existingUser = await prisma.user.findFirst({
-    where:  { email: invite.email, organizationId: orgId },
-    select: { id: true },
-  });
-
-  const result = await prisma.$transaction(async (tx) => {
-    let userId: string;
-
-    if (existingUser) {
-      await tx.user.update({
-        where: { id: existingUser.id },
-        data:  { clerkUserId, firstName, lastName, avatarUrl, isActive: true, role: invite.role, inviteAccepted: true },
-      });
-      userId = existingUser.id;
-    } else {
-      const user = await tx.user.create({
-        data: {
-          clerkUserId,
-          email:          invite.email,
-          firstName,
-          lastName,
-          avatarUrl,
-          role:           invite.role,
-          isActive:       true,
-          inviteAccepted: true,
-          invitedBy:      invite.invitedBy,
-          organizationId: orgId,
-        },
-      });
-      userId = user.id;
+  // Commit a disabled local membership before making any external call. If the
+  // Clerk call succeeds but our final DB transaction fails, JIT cannot bypass
+  // the unconsumed invitation. The same verified account can safely retry.
+  await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "organizations" WHERE id = ${orgId} FOR UPDATE`;
+    const current = await tx.organizationInvite.findUniqueOrThrow({ where: { id: invite.id } });
+    const existing = await tx.user.findFirst({ where: { organizationId: orgId, OR: [{ clerkUserId }, { email: { equals: invite.email, mode: 'insensitive' } }] } });
+    if (existing && existing.clerkUserId !== clerkUserId) throw new AppError(409, 'This email belongs to another membership.', 'MEMBERSHIP_CONFLICT');
+    if (current.acceptedAt) {
+      if (existing?.isActive) return;
+      throw new AppError(410, 'Invite already used.', 'INVITE_USED');
     }
-
-    // Mark invite as accepted
-    await tx.organizationInvite.update({
-      where: { id: invite.id },
-      data:  { acceptedAt: new Date() },
-    });
-
-    await tx.activityLog.create({
-      data: {
-        action:        'CREATED',
-        entityType:    'User',
-        entityId:      userId,
-        entityLabel:   `${firstName} ${lastName}`,
-        description:   `${firstName} ${lastName} accepted an invitation and joined the organisation.`,
-        performedBy:   clerkUserId,
-        organizationId: orgId,
-      },
-    });
-
-    return { userId, organizationId: orgId };
+    if (current.expiresAt <= new Date()) throw new AppError(410, 'Invite expired.', 'INVITE_EXPIRED');
+    if (!existing) await tx.user.create({ data: { clerkUserId, email: invite.email.toLowerCase(), firstName, lastName, avatarUrl, role: invite.role, organizationId: orgId, isActive: false, inviteAccepted: false } });
   });
+  const result = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "organizations" WHERE id = ${orgId} FOR UPDATE`;
+    const current = await tx.organizationInvite.findUniqueOrThrow({ where: { id: invite.id } });
+    const user = await tx.user.findFirstOrThrow({ where: { clerkUserId, organizationId: orgId } });
+    if (current.acceptedAt) {
+      if (user.isActive) return { userId: user.id, organizationId: orgId };
+      throw new AppError(410, 'Invite already used.', 'INVITE_USED');
+    }
+    if (current.expiresAt <= new Date()) throw new AppError(410, 'Invite expired.', 'INVITE_EXPIRED');
+    const org = await tx.organization.findUniqueOrThrow({ where: { id: orgId } });
+    const seats = await tx.user.count({ where: { organizationId: orgId, isActive: true } });
+    if (!user.isActive && org.maxUsers !== -1 && seats >= org.maxUsers) throw new AppError(402, 'User seat limit reached.', 'PLAN_LIMIT_REACHED');
+    const memberships = await clerkClient.organizations.getOrganizationMembershipList({ organizationId: org.clerkOrgId, userId: [clerkUserId] });
+    if (memberships.data.some((member) => member.publicUserData?.userId === clerkUserId)) {
+      await clerkClient.organizations.updateOrganizationMembership({ organizationId: org.clerkOrgId, userId: clerkUserId, role: clerkRole(current.role) });
+    } else {
+      await clerkClient.organizations.createOrganizationMembership({ organizationId: org.clerkOrgId, userId: clerkUserId, role: clerkRole(current.role) });
+    }
+    await tx.user.update({ where: { id: user.id }, data: { firstName, lastName, avatarUrl, role: current.role, isActive: true, inviteAccepted: true } });
+    await tx.organizationInvite.update({ where: { id: current.id }, data: { acceptedAt: new Date() } });
+    await tx.activityLog.create({ data: { action: 'CREATED', entityType: 'User', entityId: user.id, description: 'Verified invitation accepted.', performedBy: clerkUserId, organizationId: orgId } });
+    return { userId: user.id, organizationId: orgId };
+  }, { timeout: 20000 });
 
   // Send welcome email (non-fatal)
   try {
@@ -303,9 +292,10 @@ export async function cancelInvite(inviteId: string, organizationId: string): Pr
   }
 
   // Expire the invite immediately
-  await prisma.organizationInvite.update({
-    where: { id: inviteId },
-    data:  { expiresAt: new Date() },
+  await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "organizations" WHERE id = ${organizationId} FOR UPDATE`;
+    const changed = await tx.organizationInvite.updateMany({ where: { id: inviteId, organizationId, acceptedAt: null }, data: { expiresAt: new Date() } });
+    if (changed.count !== 1) throw new AppError(409, 'Invite already accepted.', 'INVITE_ALREADY_ACCEPTED');
   });
 
   // Notify the invitee (non-fatal)

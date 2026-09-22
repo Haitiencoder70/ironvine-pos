@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { AuthenticatedRequest } from '../types';
 import { AppError } from '../middleware/errorHandler';
 import { UserRole } from '@prisma/client';
+import { hasPermission } from '../config/permissions';
 import { prisma } from '../lib/prisma';
 import {
   getOrgSettings,
@@ -75,6 +76,9 @@ export const updateUserHandler = async (req: Request, res: Response, next: NextF
     const id = req.params['id'] as string;
     const parsed = updateUserSchema.safeParse(req.body);
     if (!parsed.success) return next(new AppError(400, parsed.error.message, 'VALIDATION_ERROR'));
+    if (parsed.data.isActive === false && (!authReq.dbUser || !hasPermission(authReq.dbUser.role, authReq.dbUser.customPermissions, 'users:remove'))) {
+      return next(new AppError(403, 'Removal permission required.', 'INSUFFICIENT_PERMISSIONS'));
+    }
     const data = await updateOrgUser(id, authReq.organizationDbId!, parsed.data);
     res.json({ data });
   } catch (err) { next(err); }

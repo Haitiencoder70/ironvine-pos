@@ -53,7 +53,7 @@ describe('Customer isolation', () => {
       .set('Host', 'riviera.localhost');
 
     expect(res.status).toBe(200);
-    const ids = (res.body.data ?? []).map((c: any) => c.id);
+    const ids = (res.body.data?.data ?? []).map((c: { id: string }) => c.id);
     expect(ids).not.toContain(customer.id);
   });
 
@@ -80,7 +80,7 @@ describe('Order isolation', () => {
       .set('Host', 'acme.localhost');
 
     expect(res.status).toBe(200);
-    const ids = (res.body.data ?? []).map((o: any) => o.id);
+    const ids = (res.body.data?.data ?? []).map((o: { id: string }) => o.id);
     expect(ids).not.toContain(order.id);
   });
 

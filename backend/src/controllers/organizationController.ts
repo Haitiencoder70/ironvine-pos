@@ -9,6 +9,8 @@ import { provisionNewOrganization } from '../services/provisioningService';
 import { createCheckoutSession } from '../services/billingService';
 import { isStripeConfigured } from '../config/stripe';
 import { env } from '../config/env';
+import { syncClerkMembership } from '../services/membershipService';
+import { updateOrgUser } from '../services/settingsService';
 import {
   updateOrganization,
   updateOrganizationSubdomain,
@@ -40,7 +42,7 @@ const updateSubdomainSchema = z.object({
 
 const inviteSchema = z.object({
   email: z.string().email(),
-  role:  z.enum(['OWNER', 'ADMIN', 'MANAGER', 'STAFF']),
+  role:  z.enum(['ADMIN', 'MANAGER', 'STAFF']),
 });
 
 const updateUserRoleSchema = z.object({
@@ -236,19 +238,20 @@ export const removeUser = async (req: Request, res: Response, next: NextFunction
 
     const target = await prisma.user.findUnique({
       where:  { id: userId },
-      select: { id: true, organizationId: true, isOrganizationOwner: true, clerkUserId: true, firstName: true, lastName: true },
+      select: { id: true, organizationId: true, isOrganizationOwner: true, role: true, clerkUserId: true, firstName: true, lastName: true },
     });
 
     if (!target || target.organizationId !== orgDbId)
       return next(new AppError(404, 'User not found.', 'USER_NOT_FOUND'));
 
-    if (target.isOrganizationOwner)
+    if (target.isOrganizationOwner || ('role' in target && target.role === 'OWNER'))
       return next(new AppError(403, 'The organisation owner cannot be removed.', 'CANNOT_REMOVE_OWNER'));
 
     if (target.clerkUserId === authReq.auth.userId)
       return next(new AppError(400, 'You cannot remove yourself.', 'CANNOT_REMOVE_SELF'));
 
     await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "organizations" WHERE id = ${orgDbId} FOR UPDATE`;
       await tx.user.update({ where: { id: userId }, data: { isActive: false } });
 
       await tx.activityLog.create({
@@ -264,6 +267,7 @@ export const removeUser = async (req: Request, res: Response, next: NextFunction
       });
     });
 
+    await syncClerkMembership(orgDbId, target.clerkUserId, 'STAFF', false);
     res.status(204).send();
   } catch (err) {
     next(err);
@@ -289,29 +293,10 @@ export const updateUserRole = async (req: Request, res: Response, next: NextFunc
     if (!target || target.organizationId !== orgDbId)
       return next(new AppError(404, 'User not found.', 'USER_NOT_FOUND'));
 
-    if (target.isOrganizationOwner)
+    if (target.isOrganizationOwner || ('role' in target && target.role === 'OWNER'))
       return next(new AppError(403, 'The owner\'s role cannot be changed.', 'CANNOT_CHANGE_OWNER_ROLE'));
 
-    const updated = await prisma.$transaction(async (tx) => {
-      const user = await tx.user.update({
-        where: { id: userId },
-        data:  { role: parsed.data.role },
-      });
-
-      await tx.activityLog.create({
-        data: {
-          action:        'UPDATED',
-          entityType:    'User',
-          entityId:      userId,
-          entityLabel:   `${target.firstName} ${target.lastName}`,
-          description:   `User role changed to ${parsed.data.role}`,
-          performedBy:   authReq.auth.userId,
-          organizationId: orgDbId,
-        },
-      });
-
-      return user;
-    });
+    const updated = await updateOrgUser(userId, orgDbId, { role: parsed.data.role });
 
     res.json({ data: { id: updated.id, role: updated.role } });
   } catch (err) {
@@ -496,12 +481,21 @@ export const createOrganization = async (req: Request, res: Response, next: Next
       return next(new AppError(409, 'That slug is already taken.', 'SLUG_TAKEN'));
     }
 
-    const clerkUser = await clerkClient.users.getUser(auth.userId);
-    const ownerEmail =
-      parsed.data.ownerEmail ||
-      clerkUser.primaryEmailAddress?.emailAddress ||
-      clerkUser.emailAddresses[0]?.emailAddress;
+    // Existing Clerk organizations may only be provisioned by their current
+    // administrator. Verify live membership before any remote update.
+    if (auth.orgId) {
+      const memberships = await clerkClient.organizations.getOrganizationMembershipList({ organizationId: auth.orgId, userId: [auth.userId] });
+      if (!memberships.data.some((membership) => membership.publicUserData?.userId === auth.userId && membership.role === 'org:admin')) {
+        return next(new AppError(403, 'Organization administrator required.', 'FORBIDDEN'));
+      }
+      const connected = await prisma.organization.findUnique({ where: { clerkOrgId: auth.orgId }, select: { id: true } });
+      if (connected) return next(new AppError(409, 'This organization is already connected.', 'ORG_EXISTS'));
+    }
 
+    const clerkUser = await clerkClient.users.getUser(auth.userId);
+    const ownerEmail = clerkUser.emailAddresses.find((email) =>
+      email.verification?.status === 'verified' && (!parsed.data.ownerEmail || email.emailAddress.toLowerCase() === parsed.data.ownerEmail.toLowerCase()),
+    )?.emailAddress;
     if (!ownerEmail) {
       return next(new AppError(400, 'A verified owner email is required.', 'OWNER_EMAIL_REQUIRED'));
     }

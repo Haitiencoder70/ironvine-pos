@@ -116,28 +116,6 @@ export async function injectTenant(
       // clerkOrgId set. If it's null (e.g. migrated from another Clerk instance
       // or single-tenant mode), subdomain-based routing is sufficient.
       if (authReq.auth?.orgId && org.clerkOrgId && org.clerkOrgId !== authReq.auth.orgId) {
-        const localMembership = authReq.auth.userId
-          ? await prisma.user.findFirst({
-            where: { clerkUserId: authReq.auth.userId, organizationId: org.id, isActive: true },
-            select: { id: true },
-          })
-          : null;
-
-        if (localMembership) {
-          logger.warn('Allowing subdomain access through local membership despite Clerk org mismatch', {
-            subdomain,
-            dbClerkOrgId: org.clerkOrgId,
-            tokenOrgId: authReq.auth.orgId,
-            userId: authReq.auth.userId,
-          });
-          req.organizationId = authReq.auth.orgId;
-          req.organizationDbId = org.id;
-          return runWithTenantContext(
-            { organizationId: req.organizationId, organizationDbId: req.organizationDbId },
-            next,
-          );
-        }
-
         logger.warn('Clerk org mismatch for subdomain', {
           subdomain,
           dbClerkOrgId: org.clerkOrgId,

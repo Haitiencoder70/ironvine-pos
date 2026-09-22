@@ -30,6 +30,7 @@ async function createTenantFixture() {
       slug: 'acme',
       subdomain: 'acme',
       clerkOrgId: 'org_acme',
+      trialEndsAt: new Date(Date.now() + 86_400_000),
     },
   });
   const owner = await testPrisma.user.create({

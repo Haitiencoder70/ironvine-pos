@@ -1,5 +1,6 @@
 import { prisma } from '../lib/prisma';
-import { clerkClient } from '@clerk/express';
+import { AppError } from '../middleware/errorHandler';
+import { syncClerkMembership } from './membershipService';
 
 // ─── Org Settings ─────────────────────────────────────────────────────────────
 
@@ -86,85 +87,25 @@ export async function updateOrgUser(
   organizationId: string,
   data: { role?: string; isActive?: boolean; firstName?: string; lastName?: string },
 ) {
-  const user = await prisma.user.findUniqueOrThrow({ where: { id: userId } });
-  if (user.organizationId !== organizationId) throw new Error('Forbidden');
-
-  return prisma.user.update({
-    where: { id: userId },
-    data: {
-      ...(data.role !== undefined && { role: data.role as 'OWNER' | 'MANAGER' | 'STAFF' }),
-      ...(data.isActive !== undefined && { isActive: data.isActive }),
-      ...(data.firstName !== undefined && { firstName: data.firstName }),
-      ...(data.lastName !== undefined && { lastName: data.lastName }),
-    },
-    select: {
-      id: true,
-      clerkUserId: true,
-      email: true,
-      firstName: true,
-      lastName: true,
-      avatarUrl: true,
-      role: true,
-      isActive: true,
-      createdAt: true,
-    },
+  const user = await prisma.user.findFirst({ where: { id: userId, organizationId } });
+  if (!user) throw new AppError(404, 'User not found.', 'USER_NOT_FOUND');
+  if (user.isOrganizationOwner || user.role === 'OWNER') throw new AppError(403, 'The organization owner cannot be changed.', 'CANNOT_CHANGE_OWNER');
+  if (data.role && !['ADMIN', 'MANAGER', 'STAFF', 'VIEWER'].includes(data.role)) throw new AppError(400, 'Invalid role.', 'VALIDATION_ERROR');
+  if (data.isActive === true && !user.isActive) throw new AppError(409, 'Send a new invitation to reactivate membership.', 'INVITE_REQUIRED');
+  const updated = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "organizations" WHERE id = ${organizationId} FOR UPDATE`;
+    return tx.user.update({
+      where: { id: userId, organizationId },
+      data: { ...data, role: data.role as 'ADMIN' | 'MANAGER' | 'STAFF' | 'VIEWER' | undefined },
+    });
   });
+  if (data.role !== undefined || data.isActive !== undefined) await syncClerkMembership(organizationId, user.clerkUserId, updated.role, updated.isActive);
+  return updated;
 }
 
 export async function removeOrgUser(userId: string, organizationId: string) {
-  const user = await prisma.user.findUniqueOrThrow({ where: { id: userId } });
-  if (user.organizationId !== organizationId) throw new Error('Forbidden');
-  await prisma.user.delete({ where: { id: userId } });
+  await updateOrgUser(userId, organizationId, { isActive: false });
 }
-
-export async function inviteUser(
-  organizationId: string,
-  clerkOrgId: string,
-  data: { email: string; firstName: string; lastName: string; role: string },
-  inviterUserId: string,
-) {
-  // Create invitation via Clerk
-  await clerkClient.organizations.createOrganizationInvitation({
-    organizationId: clerkOrgId,
-    emailAddress: data.email,
-    role: data.role === 'OWNER' ? 'org:admin' : data.role === 'MANAGER' ? 'org:manager' : 'org:member',
-    inviterUserId,
-  });
-
-  // Optimistically create user row (will be fully populated on first login)
-  const user = await prisma.user.upsert({
-    where: { email_organizationId: { email: data.email, organizationId } },
-    create: {
-      clerkUserId: `pending_${Date.now()}`,
-      email: data.email,
-      firstName: data.firstName,
-      lastName: data.lastName,
-      role: data.role as 'OWNER' | 'MANAGER' | 'STAFF',
-      organizationId,
-      isActive: false,
-    },
-    update: {
-      firstName: data.firstName,
-      lastName: data.lastName,
-      role: data.role as 'OWNER' | 'MANAGER' | 'STAFF',
-    },
-    select: {
-      id: true,
-      clerkUserId: true,
-      email: true,
-      firstName: true,
-      lastName: true,
-      avatarUrl: true,
-      role: true,
-      isActive: true,
-      createdAt: true,
-    },
-  });
-  return user;
-}
-
-// ─── Notification Settings ────────────────────────────────────────────────────
-// Now persisted in the NotificationSetting table.
 
 const notificationDefaults = {
   newOrderEmail: true,

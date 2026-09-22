@@ -87,7 +87,8 @@ describe('STAFF has limited access', () => {
       .delete(`/api/orders/${order.id}`)
       .set('Host', HOST);
 
-    expect(res.status).toBe(403);
+    // Order deletion is deliberately not exposed as an API route.
+    expect(res.status).toBe(404);
   });
 
   it('cannot access billing (billing:view — OWNER only)', async () => {

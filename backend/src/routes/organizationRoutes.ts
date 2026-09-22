@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
-import { requireRole, clerkAuth } from '../middleware/auth';
+import { clerkAuth } from '../middleware/auth';
 import { authorize } from '../middleware/authorize';
 import {
   getCurrent,
@@ -44,17 +44,17 @@ export const organizationRouter = Router();
 // Note: requireAuth is applied globally in app.ts — no need to repeat it here.
 organizationRouter.get('/',      getCurrent);
 organizationRouter.get('/me',    getCurrent);   // alias used by frontend
-organizationRouter.patch('/',    requireRole(['org:admin', 'OWNER', 'ADMIN']), update);
+organizationRouter.patch('/',    authorize('settings:edit'), update);
 organizationRouter.patch('/subdomain', authorize('organization:manage'), updateSubdomain);
 organizationRouter.get('/usage', getUsage);
 
 // ── Team management ───────────────────────────────────────────────────────────
-organizationRouter.get('/team',                      getTeam);
-organizationRouter.post('/team/invite',               requireRole(['org:admin', 'OWNER', 'ADMIN']), inviteUserHandler);
-organizationRouter.delete('/team/invites/:inviteId',  requireRole(['org:admin', 'OWNER', 'ADMIN']), cancelInviteHandler);
-organizationRouter.delete('/team/:userId',            requireRole(['org:admin', 'OWNER', 'ADMIN']), removeUser);
-organizationRouter.patch('/team/:userId/role',        requireRole(['org:admin', 'OWNER', 'ADMIN']), updateUserRole);
+organizationRouter.get('/team',                      authorize('users:view'), getTeam);
+organizationRouter.post('/team/invite',               authorize('users:invite'), inviteUserHandler);
+organizationRouter.delete('/team/invites/:inviteId',  authorize('users:invite'), cancelInviteHandler);
+organizationRouter.delete('/team/:userId',            authorize('users:remove'), removeUser);
+organizationRouter.patch('/team/:userId/role',        authorize('users:edit'), updateUserRole);
 
 // ── Billing ───────────────────────────────────────────────────────────────────
-organizationRouter.get('/billing',  getBilling);
-organizationRouter.get('/invoices', getInvoices);
+organizationRouter.get('/billing',  authorize('billing:view'), getBilling);
+organizationRouter.get('/invoices', authorize('billing:view'), getInvoices);

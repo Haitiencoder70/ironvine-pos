@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { AuthenticatedRequest } from '../types';
+import { AppError } from '../middleware/errorHandler';
 import { prisma } from '../lib/prisma';
 
 export const getMe = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
@@ -17,18 +18,8 @@ export const getMe = async (req: Request, res: Response, next: NextFunction): Pr
       },
     });
 
-    if (user) {
-      res.json({ data: user });
-    } else {
-      res.json({ 
-        data: { 
-          id: authReq.auth.userId, 
-          organizationId: authReq.organizationDbId,
-          role: authReq.auth.orgRole, 
-          _source: 'clerk_token'
-        } 
-      });
-    }
+    if (!user?.isActive) return next(new AppError(403, 'Active membership required.', 'INACTIVE_MEMBERSHIP'));
+    res.json({ data: user });
   } catch (err) {
     next(err);
   }

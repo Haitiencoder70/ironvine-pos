@@ -5,7 +5,7 @@ import { logger } from '../lib/logger';
  * Models that do NOT belong to a single tenant and must be excluded from
  * automatic `organizationId` filtering / injection.
  */
-const EXCLUDED_MODELS = new Set(['Organization', 'GarmentImage']);
+const EXCLUDED_MODELS = new Set(['Organization', 'GarmentImage', 'ScheduledJobRun']);
 
 /**
  * Applies tenant isolation to a single Prisma operation's args.
@@ -26,7 +26,31 @@ function applyTenantIsolation(
   args: Record<string, unknown>,
   organizationDbId: string,
 ): Record<string, unknown> {
+  // Validate explicit IDs, including composite keys and nested writes. Never let
+  // an explicitly supplied tenant override the authenticated execution scope.
+  const validate = (value: unknown): void => {
+    if (!value || typeof value !== 'object') return;
+    if (Array.isArray(value)) { value.forEach(validate); return; }
+    for (const [key, child] of Object.entries(value)) {
+      if (key === 'organizationId' && child !== organizationDbId) {
+        throw new Error('Explicit organizationId conflicts with authenticated tenant');
+      }
+      if (key === 'organization' && child && typeof child === 'object') {
+        const relation = child as Record<string, unknown>;
+        if (relation['connect'] && (relation['connect'] as Record<string, unknown>)['id'] !== organizationDbId) {
+          throw new Error('Organization relation conflicts with authenticated tenant');
+        }
+      }
+      // JSON metadata is application data, not a Prisma tenant selector.
+      if (!['metadata', 'customPermissions', 'designDetails', 'settings', 'attributes', 'sizeUpcharges', 'priceTiers'].includes(key)) validate(child);
+    }
+  };
+  for (const key of ['where', 'data', 'create', 'update']) validate(args[key]);
   const a = { ...args };
+  for (const key of ['where', 'data', 'create', 'update']) {
+    const value = a[key];
+    if (value && typeof value === 'object' && !Array.isArray(value)) a[key] = { ...value };
+  }
 
   switch (operation) {
     case 'findMany':

@@ -1,5 +1,8 @@
 import { Server as SocketIOServer } from 'socket.io';
 import { logger } from './logger';
+import { verifyToken } from '@clerk/express';
+import { prisma } from './prisma';
+import { env } from '../config/env';
 
 let ioInstance: SocketIOServer | null = null;
 
@@ -9,6 +12,31 @@ let ioInstance: SocketIOServer | null = null;
  */
 export function initIO(io: SocketIOServer): void {
   ioInstance = io;
+  io.use(async (socket, next) => {
+    try {
+      const token: unknown = socket.handshake.auth['token'];
+      if (typeof token !== 'string') throw new Error('Authentication required');
+      const payload = await verifyToken(token, { secretKey: env.CLERK_SECRET_KEY });
+      const claims = payload as unknown as { sub: string; org_id?: string; o?: { id?: string }; exp: number };
+      const clerkOrgId = claims.org_id ?? claims.o?.id;
+      if (!clerkOrgId) throw new Error('Organization required');
+      const user = await prisma.user.findFirst({ where: { clerkUserId: claims.sub, isActive: true, organization: { clerkOrgId } }, select: { id: true } });
+      if (!user) throw new Error('Active membership required');
+      socket.data['clerkUserId'] = claims.sub;
+      socket.data['clerkOrgId'] = clerkOrgId;
+      socket.data['expiresAt'] = claims.exp * 1000;
+      next();
+    } catch { next(new Error('Socket authentication failed')); }
+  });
+  io.on('connection', (socket) => {
+    const clerkOrgId = socket.data['clerkOrgId'] as string;
+    const clerkUserId = socket.data['clerkUserId'] as string;
+    void socket.join(`org:${clerkOrgId}`);
+    void socket.join(`member:${clerkOrgId}:${clerkUserId}`);
+    const timer = setTimeout(() => socket.disconnect(true), Math.max(0, Number(socket.data['expiresAt']) - Date.now()));
+    timer.unref();
+    socket.on('disconnect', () => clearTimeout(timer));
+  });
   logger.debug('Socket.IO instance registered');
 }
 
@@ -33,5 +61,20 @@ export function emitToOrg(orgId: string, event: string, data: unknown): void {
     logger.warn('Socket.IO not initialized — skipping emit', { event, orgId });
     return;
   }
-  ioInstance.to(`org:${orgId}`).emit(event, data);
+  // Check local membership on every delivery, including across application
+  // replicas where an immediate disconnect may have occurred on another host.
+  const server = ioInstance;
+  void (async () => {
+    const sockets = await server.in(`org:${orgId}`).fetchSockets();
+    const members = await prisma.user.findMany({ where: { organization: { clerkOrgId: orgId }, isActive: true }, select: { clerkUserId: true } });
+    const active = new Set(members.map((member) => member.clerkUserId));
+    for (const socket of sockets) {
+      if (!active.has(String(socket.data['clerkUserId'])) || Number(socket.data['expiresAt']) <= Date.now()) socket.disconnect(true);
+      else socket.emit(event, data);
+    }
+  })().catch((error: unknown) => logger.error('Socket membership check failed; event withheld', { error, orgId }));
+}
+
+export function disconnectUserSockets(clerkUserId: string, clerkOrgId: string): void {
+  ioInstance?.in(`member:${clerkOrgId}:${clerkUserId}`).disconnectSockets(true);
 }
