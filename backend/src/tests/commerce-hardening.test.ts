@@ -3,6 +3,7 @@ import { truncateAll } from './helpers/truncate';
 import { createOrg, createCustomer, createProduct, createProductCategory } from './helpers/factories';
 import { runWithTenantContext } from '../utils/tenantContext';
 import { updateProduct } from '../services/productService';
+import { GarmentType } from '@prisma/client';
 import { completeSale } from '../services/posService';
 import { updateOrder, updateOrderStatus, useMaterials } from '../services/orderService';
 import { reserveMaterials } from '../services/inventoryService';
@@ -22,6 +23,21 @@ it('cannot attach another tenant category when editing a product', async () => {
     await expect(updateProduct(a.id, product.id, { categoryId: category.id })).rejects.toThrow();
   });
   expect((await testPrisma.product.findUniqueOrThrow({ where: { id: product.id } })).categoryId).toBe(product.categoryId);
+});
+
+it('keeps existing material templates when a product update fails after replacement starts', async () => {
+  const org = await createOrg(); const product = await createProduct(org);
+  const original = await testPrisma.productMaterialTemplate.create({ data: {
+    organizationId: org.id, productId: product.id, materialCategory: 'GENERAL', description: 'Original blank',
+    quantityPerUnit: 1, estimatedCostPerUnit: 2,
+  } });
+  await runWithTenantContext({ organizationId: org.clerkOrgId, organizationDbId: org.id }, async () => {
+    await expect(updateProduct(org.id, product.id, { garmentType: 'INVALID' as GarmentType,
+      materialTemplates: [{ materialCategory: 'GENERAL', description: 'Replacement', quantityPerUnit: 1, estimatedCostPerUnit: 3 }] }))
+      .rejects.toThrow();
+  });
+  const templates = await testPrisma.productMaterialTemplate.findMany({ where: { productId: product.id } });
+  expect(templates.map(template => template.id)).toEqual([original.id]);
 });
 
 it('rejects an underpaid POS transaction before persisting revenue', async () => {

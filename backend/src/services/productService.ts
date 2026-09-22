@@ -308,28 +308,28 @@ export async function updateProduct(
   }
 
   return prisma.$transaction(async tx => {
-  if (materialTemplates) {
-    await tx.productMaterialTemplate.deleteMany({ where: { productId, organizationId } });
-    updateData.materialTemplates = {
-      create: materialTemplates.map((t) => ({
-        ...t,
-        materialCategory: t.materialCategory || 'GENERAL',
-        organizationId,
-        quantityPerUnit: new Prisma.Decimal(t.quantityPerUnit),
-        estimatedCostPerUnit: new Prisma.Decimal(t.estimatedCostPerUnit),
-      })),
-    };
-  }
+    if (materialTemplates) {
+      await tx.productMaterialTemplate.deleteMany({ where: { productId, organizationId } });
+      updateData.materialTemplates = {
+        create: materialTemplates.map((t) => ({
+          ...t,
+          materialCategory: t.materialCategory || 'GENERAL',
+          organizationId,
+          quantityPerUnit: new Prisma.Decimal(t.quantityPerUnit),
+          estimatedCostPerUnit: new Prisma.Decimal(t.estimatedCostPerUnit),
+        })),
+      };
+    }
 
-  return tx.product.update({
-    where: { id: productId },
-    data: updateData,
-    include: {
-      category: true,
-      addOns: { where: { isActive: true } },
-      materialTemplates: true,
-    },
-  });
+    return tx.product.update({
+      where: { id: productId },
+      data: updateData,
+      include: {
+        category: true,
+        addOns: { where: { isActive: true } },
+        materialTemplates: true,
+      },
+    });
   });
 }
 
