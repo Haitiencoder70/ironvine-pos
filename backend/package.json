@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "build": "tsc",
-    "start": "export DIRECT_URL=$(node -e \"console.log((process.env.DATABASE_URL || '').replace('-pooler', '').replace('&pgbouncer=true', '').replace('?pgbouncer=true', '?'))\") && npx prisma migrate deploy && NODE_ENV=production node dist/index.js",
+    "start": "NODE_ENV=production node dist/index.js",
     "start:prod": "NODE_ENV=production node dist/index.js",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate deploy",
@@ -19,13 +19,19 @@
     "lint": "eslint src/",
     "typecheck": "tsc --noEmit",
     "type-check": "tsc --noEmit",
-    "test": "jest",
-    "test:watch": "jest --watch",
-    "test:coverage": "jest --coverage",
+    "test": "npm run test:unit && npm run test:integration",
+    "test:watch": "jest --config jest.unit.config.cjs --watch",
+    "test:coverage": "jest --config jest.unit.config.cjs --coverage && jest --config jest.integration.config.cjs --coverage --runInBand",
+    "test:unit": "jest --config jest.unit.config.cjs --runInBand",
+    "test:integration": "jest --config jest.integration.config.cjs --runInBand",
+    "backup": "tsx src/scripts/backup.ts",
+    "backup:verify": "tsx src/scripts/verifyRestore.ts",
+    "storage:migrate-private-images": "tsx src/scripts/migratePrivateImages.ts",
     "postbuild": "echo Build complete"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1041.0",
+    "@aws-sdk/s3-request-presigner": "^3.1041.0",
     "@clerk/express": "^2.1.12",
     "@prisma/client": "^6.5.1",
     "@sentry/node": "^10.49.0",
@@ -42,7 +48,7 @@
     "node-cron": "^4.2.1",
     "redis": "^5.12.1",
     "resend": "^4.0.0",
-    "sharp": "^0.34.5",
+    "sharp": "^0.35.4",
     "socket.io": "^4.8.0",
     "stripe": "^17.0.0",
     "twilio": "^6.0.0",
@@ -69,5 +75,9 @@
   },
   "engines": {
     "node": ">=22.0.0"
+  },
+  "overrides": {
+    "deepmerge-ts": "8.0.2",
+    "esbuild": "0.28.2"
   }
 }
