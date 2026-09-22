@@ -6,6 +6,7 @@ vi.mock('@clerk/clerk-react', () => ({
   useAuth:         () => ({ isLoaded: true, isSignedIn: true, getToken: async () => 'test-token' }),
   useUser:         () => ({ user: { id: 'user_test', primaryEmailAddress: { emailAddress: 'test@test.com' } } }),
   useOrganization: () => ({ organization: { id: 'org_test', name: 'Test Org', slug: 'testorg', publicMetadata: { plan: 'PRO' } } }),
+  useClerk:        () => ({ setActive: vi.fn().mockResolvedValue(undefined) }),
   ClerkProvider:   ({ children }: { children: React.ReactNode }) => children,
   SignIn:          () => null,
 }));

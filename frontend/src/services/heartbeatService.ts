@@ -17,7 +17,7 @@ export const heartbeatService = {
       // We use a separate axios instance or a raw fetch to avoid the
       // interceptors that we are currently modifying to prevent infinite loops.
       // Hit /health (not /api/health) — the health route is registered before the auth middleware
-      const response = await axios.get(`${(import.meta.env['VITE_API_URL'] as string | undefined) ?? 'http://localhost:3001'}/health`, {
+      const response = await axios.get(`${((import.meta.env['VITE_API_URL'] as string | undefined) ?? window.location.origin).replace(/\/api\/?$/, '')}/health`, {
         timeout: HEARTBEAT_TIMEOUT,
       });
 

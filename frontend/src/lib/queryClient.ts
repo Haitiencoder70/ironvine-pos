@@ -1,9 +1,12 @@
-import { QueryClient } from '@tanstack/react-query';
+import { QueryClient, hashKey } from '@tanstack/react-query';
 import type { AxiosError } from 'axios';
+import { getIdentity } from './browserIdentity';
 
 export const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
+      networkMode: 'always',
+      queryKeyHashFn: (key) => hashKey([getIdentity()?.key ?? 'signed-out', ...key]),
       staleTime: 5 * 60 * 1000,   // 5 minutes — reduces redundant refetches
       gcTime: 10 * 60 * 1000,     // 10 minutes — keep inactive data longer
       refetchOnWindowFocus: false, // avoid burst on tab switch
@@ -15,6 +18,7 @@ export const queryClient = new QueryClient({
       },
     },
     mutations: {
+      networkMode: 'always',
       retry: false,
     },
   },

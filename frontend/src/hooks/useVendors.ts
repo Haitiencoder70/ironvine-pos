@@ -1,3 +1,4 @@
+import { isQueuedMutation } from '../services/offlineSync';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'react-hot-toast';
 import { vendorApi, purchaseOrderApi } from '../services/api';
@@ -48,7 +49,8 @@ export function useCreateVendor() {
       void queryClient.invalidateQueries({ queryKey: vendorKeys.lists() });
       toast.success('Vendor created');
     },
-    onError: () => {
+    onError: (error) => {
+      if (isQueuedMutation(error)) return;
       toast.error('Failed to create vendor');
     },
   });
@@ -64,7 +66,8 @@ export function useUpdateVendor() {
       void queryClient.invalidateQueries({ queryKey: vendorKeys.detail(res.data.id) });
       toast.success('Vendor updated');
     },
-    onError: () => {
+    onError: (error) => {
+      if (isQueuedMutation(error)) return;
       toast.error('Failed to update vendor');
     },
   });
@@ -89,7 +92,8 @@ export function useDeleteVendor() {
       void queryClient.invalidateQueries({ queryKey: vendorKeys.lists() });
       toast.success('Vendor deleted');
     },
-    onError: () => {
+    onError: (error) => {
+      if (isQueuedMutation(error)) return;
       toast.error('Failed to delete vendor');
     },
   });

@@ -1,0 +1,34 @@
+import 'fake-indexeddb/auto';
+import { act, render, waitFor } from '@testing-library/react';
+import { beforeEach, expect, it, vi } from 'vitest';
+import { AxiosHeaders } from 'axios';
+import { AuthSync } from './AuthSync';
+import { api } from '../../lib/api';
+import { useAuthStore } from '../../store/authStore';
+import { openOfflineDatabase } from '../../lib/offlineDatabase';
+import { queryClient } from '../../lib/queryClient';
+const auth = vi.hoisted(() => ({ userId: 'alice', orgId: 'org-a', isLoaded: true, isSignedIn: true, getToken: async () => `header.${btoa(JSON.stringify({ sub: auth.userId, org_id: auth.orgId }))}.signature` }));
+vi.mock('@clerk/clerk-react', () => ({ useAuth: () => auth }));
+vi.mock('../../services/heartbeatService', () => ({ heartbeatService: { startHeartbeatLoop: vi.fn() } }));
+beforeEach(async () => {
+  const db = await openOfflineDatabase(); await db.clear('read-cache'); await db.clear('mutation-queue');
+  auth.userId = 'alice'; auth.orgId = 'org-a';
+  queryClient.clear();
+  Object.defineProperty(navigator, 'onLine', { configurable: true, value: true });
+  Object.defineProperty(navigator, 'locks', { configurable: true, value: { request: (_name: string, callback: () => Promise<unknown>) => callback() } });
+});
+it('uses local database permissions and clears readiness and cached data on org switch', async () => {
+  api.defaults.adapter = async config => ({ data: { data: { id: 'db-user', clerkUserId: auth.userId, email: 'a@example.com', firstName: 'Alice', lastName: 'A', organizationId: 'db-org', isActive: true, role: 'VIEWER', customPermissions: { 'orders.create': false }, organization: { id: 'db-org', clerkOrgId: auth.orgId, name: 'Shop', slug: 'shop', plan: 'FREE', subscriptionStatus: 'trialing', taxRate: '0.0825' } } }, status: 200, statusText: 'OK', headers: new AxiosHeaders(), config });
+  const result = render(<AuthSync />);
+  await waitFor(() => expect(useAuthStore.getState().isTokenReady).toBe(true));
+  expect(useAuthStore.getState().user?.role).toBe('VIEWER');
+  expect(useAuthStore.getState().user?.customPermissions).toEqual({ 'orders.create': false });
+  expect(useAuthStore.getState().organization?.taxRate).toBe(0.0825);
+  queryClient.setQueryData(['orders'], ['private']);
+  api.defaults.adapter = () => new Promise(() => {});
+  await act(async () => { auth.orgId = 'org-b'; result.rerender(<AuthSync />); });
+  expect(useAuthStore.getState().isTokenReady).toBe(false);
+  expect(useAuthStore.getState().user).toBeNull();
+  expect(queryClient.getQueryData(['orders'])).toBeUndefined();
+  result.unmount();
+});

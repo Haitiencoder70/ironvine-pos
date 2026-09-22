@@ -1,3 +1,4 @@
+import { isQueuedMutation } from '../services/offlineSync';
 import { useEffect } from 'react';
 import {
   useQuery,
@@ -93,7 +94,7 @@ export function useCreateProduct(): UseMutationResult<{ data: Product }, Error, 
       void queryClient.invalidateQueries({ queryKey: productKeys.lists() });
       toast.success('Product created');
     },
-    onError: (err) => toast.error(err.message ?? 'Failed to create product'),
+    onError: (err) => !isQueuedMutation(err) && toast.error(err.message ?? 'Failed to create product'),
   });
 }
 
@@ -108,7 +109,7 @@ export function useUpdateProduct(): UseMutationResult<{ data: Product }, Error, 
       void queryClient.invalidateQueries({ queryKey: productKeys.detail(id) });
       toast.success('Product updated');
     },
-    onError: (err) => toast.error(err.message ?? 'Failed to update product'),
+    onError: (err) => !isQueuedMutation(err) && toast.error(err.message ?? 'Failed to update product'),
   });
 }
 
@@ -122,7 +123,7 @@ export function useDeleteProduct(): UseMutationResult<{ data: void }, Error, str
       void queryClient.invalidateQueries({ queryKey: productKeys.lists() });
       toast.success('Product deleted');
     },
-    onError: (err) => toast.error(err.message ?? 'Failed to delete product'),
+    onError: (err) => !isQueuedMutation(err) && toast.error(err.message ?? 'Failed to delete product'),
   });
 }
 
@@ -136,7 +137,7 @@ export function useDuplicateProduct(): UseMutationResult<{ data: Product }, Erro
       void queryClient.invalidateQueries({ queryKey: productKeys.lists() });
       toast.success('Product duplicated');
     },
-    onError: (err) => toast.error(err.message ?? 'Failed to duplicate product'),
+    onError: (err) => !isQueuedMutation(err) && toast.error(err.message ?? 'Failed to duplicate product'),
   });
 }
 
@@ -154,7 +155,7 @@ export function useCreateProductCategory(): UseMutationResult<
       void queryClient.invalidateQueries({ queryKey: productKeys.categories() });
       toast.success('Category created');
     },
-    onError: (err) => toast.error(err.message ?? 'Failed to create category'),
+    onError: (err) => !isQueuedMutation(err) && toast.error(err.message ?? 'Failed to create category'),
   });
 }
 

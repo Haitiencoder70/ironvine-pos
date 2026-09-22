@@ -1,3 +1,4 @@
+import { isQueuedMutation } from '../services/offlineSync';
 import { useEffect } from 'react';
 import {
   useQuery,
@@ -148,7 +149,8 @@ export function useUpdateOrderStatus(): UseMutationResult<
       void queryClient.invalidateQueries({ queryKey: ['purchase-orders'] });
       void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
     },
-    onError: () => {
+    onError: (error) => {
+      if (isQueuedMutation(error)) return;
       toast.error('Failed to update order status. Please try again.');
     },
   });

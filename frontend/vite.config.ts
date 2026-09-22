@@ -26,33 +26,11 @@ export default defineConfig({
       workbox: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg,webp,woff2}'],
         navigateFallbackDenylist: [/^\/api(?:\/|$)/, /^\/health(?:\/|$)/],
-        runtimeCaching: [
-          {
-            urlPattern: ({ url }: { url: URL }) => url.pathname.startsWith('/api/products'),
-            handler: 'StaleWhileRevalidate' as const,
-            options: {
-              cacheName: 'products-cache',
-              expiration: { maxEntries: 50, maxAgeSeconds: 300 },
-            },
-          },
-          {
-            urlPattern: ({ url }: { url: URL }) => url.pathname.startsWith('/api/customers'),
-            handler: 'StaleWhileRevalidate' as const,
-            options: {
-              cacheName: 'customers-cache',
-              expiration: { maxEntries: 200, maxAgeSeconds: 300 },
-            },
-          },
-          {
-            urlPattern: ({ url }: { url: URL }) => url.pathname.startsWith('/api'),
-            handler: 'NetworkFirst' as const,
-            options: {
-              cacheName: 'api-cache',
-              expiration: { maxEntries: 100, maxAgeSeconds: 5 * 60 },
-              networkTimeoutSeconds: 10,
-            },
-          },
-        ],
+        // Authenticated response snapshots live in application IndexedDB, keyed by user and org.
+        runtimeCaching: [{
+          urlPattern: ({ url }: { url: URL }) => url.pathname.startsWith('/api'),
+          handler: 'NetworkOnly' as const,
+        }],
       },
     }),
   ],

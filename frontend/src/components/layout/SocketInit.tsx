@@ -1,19 +1,15 @@
 import { useEffect } from 'react';
-import { useAuth } from '@clerk/clerk-react';
+import { useAuthStore } from '../../store/authStore';
 import { initSocket, disconnectSocket } from '../../services/socket';
 
 export function SocketInit(): null {
-  const { getToken } = useAuth();
+  const { identityKey, isTokenReady } = useAuthStore();
 
   useEffect(() => {
-    let mounted = true;
-
+    if (!identityKey || !isTokenReady) return;
     const connect = async (): Promise<void> => {
       try {
-        await initSocket(async () => {
-          if (!mounted) return null;
-          return getToken();
-        });
+        await initSocket();
       } catch {
         // Socket failure is non-fatal — app works without real-time updates
       }
@@ -22,10 +18,9 @@ export function SocketInit(): null {
     void connect();
 
     return () => {
-      mounted = false;
       disconnectSocket();
     };
-  }, [getToken]);
+  }, [identityKey, isTokenReady]);
 
   return null;
 }

@@ -1,3 +1,4 @@
+import { isQueuedMutation } from '../services/offlineSync';
 import {
   useQuery,
   useMutation,
@@ -67,7 +68,8 @@ export function useCreatePurchaseOrder() {
       }
       toast.success(`Purchase Order created successfully`);
     },
-    onError: () => {
+    onError: (error) => {
+      if (isQueuedMutation(error)) return;
       toast.error('Failed to create Purchase Order');
     },
   });
@@ -84,7 +86,8 @@ export function useUpdatePurchaseOrderStatus() {
       void queryClient.invalidateQueries({ queryKey: poKeys.detail(res.data.id) });
       toast.success('Status updated');
     },
-    onError: () => {
+    onError: (error) => {
+      if (isQueuedMutation(error)) return;
       toast.error('Failed to update status');
     },
   });
@@ -100,7 +103,8 @@ export function useSendPurchaseOrder() {
       void queryClient.invalidateQueries({ queryKey: poKeys.detail(res.data.id) });
       toast.success('PO Sent to Vendor');
     },
-    onError: () => {
+    onError: (error) => {
+      if (isQueuedMutation(error)) return;
       toast.error('Failed to send PO');
     },
   });
@@ -127,7 +131,8 @@ export function useReceivePurchaseOrder() {
 
       toast.success('Items received and inventory updated');
     },
-    onError: () => {
+    onError: (error) => {
+      if (isQueuedMutation(error)) return;
       toast.error('Failed to register receipt');
     },
   });

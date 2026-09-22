@@ -1,6 +1,7 @@
 import { Outlet } from 'react-router-dom';
-import { SignedIn, SignedOut, RedirectToSignIn } from '@clerk/clerk-react';
+import { SignedIn, SignedOut, RedirectToSignIn, useAuth } from '@clerk/clerk-react';
 import { useAuthStore } from '../../store/authStore';
+import { identityKey } from '../../lib/browserIdentity';
 import type { User } from '../../types';
 
 interface ProtectedRouteProps {
@@ -8,7 +9,12 @@ interface ProtectedRouteProps {
 }
 
 export function ProtectedRoute({ allowedRoles }: ProtectedRouteProps): React.JSX.Element {
-  const user = useAuthStore((s) => s.user);
+  const { user, isTokenReady, identityKey: verifiedKey, orgError } = useAuthStore();
+  const { userId, orgId, isSignedIn } = useAuth();
+  const expectedKey = userId && orgId ? identityKey({ userId, organizationId: orgId, slug: null }) : null;
+  if (isSignedIn && (!expectedKey || !isTokenReady || verifiedKey !== expectedKey)) {
+    return <div className="flex min-h-screen items-center justify-center p-6" role="status">{orgError ?? 'Verifying your account…'}</div>;
+  }
 
   // Role check — only runs when user is loaded and allowedRoles is specified
   if (allowedRoles && user && !allowedRoles.includes(user.role)) {
@@ -27,7 +33,7 @@ export function ProtectedRoute({ allowedRoles }: ProtectedRouteProps): React.JSX
   return (
     <>
       <SignedIn>
-        <Outlet />
+        <Outlet key={verifiedKey} />
       </SignedIn>
       <SignedOut>
         <RedirectToSignIn />

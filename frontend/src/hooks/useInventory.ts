@@ -1,3 +1,4 @@
+import { isQueuedMutation } from '../services/offlineSync';
 import {
   useQuery,
   useMutation,
@@ -119,7 +120,8 @@ export function useCreateInventoryItem(): UseMutationResult<
       void queryClient.invalidateQueries({ queryKey: inventoryKeys.lowStock() });
       toast.success(`Created item: ${res.data.name}`);
     },
-    onError: () => {
+    onError: (error) => {
+      if (isQueuedMutation(error)) return;
       toast.error('Failed to create inventory item');
     },
   });
@@ -140,7 +142,8 @@ export function useUpdateInventoryItem(): UseMutationResult<
       void queryClient.invalidateQueries({ queryKey: inventoryKeys.lowStock() });
       toast.success('Inventory item updated');
     },
-    onError: () => {
+    onError: (error) => {
+      if (isQueuedMutation(error)) return;
       toast.error('Failed to update inventory item');
     },
   });
@@ -162,7 +165,8 @@ export function useAdjustStock(): UseMutationResult<
       void queryClient.invalidateQueries({ queryKey: inventoryKeys.lowStock() });
       toast.success('Stock adjusted successfully');
     },
-    onError: () => {
+    onError: (error) => {
+      if (isQueuedMutation(error)) return;
       toast.error('Failed to adjust stock');
     },
   });
@@ -182,7 +186,8 @@ export function useDeleteInventoryItem(): UseMutationResult<
       void queryClient.invalidateQueries({ queryKey: inventoryKeys.lowStock() });
       toast.success('Inventory item deleted');
     },
-    onError: () => {
+    onError: (error) => {
+      if (isQueuedMutation(error)) return;
       toast.error('Failed to delete item');
     },
   });

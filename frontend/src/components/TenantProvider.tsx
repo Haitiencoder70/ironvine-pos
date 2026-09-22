@@ -1,8 +1,7 @@
-import { createContext, useContext, useEffect, useRef } from 'react';
+import { createContext, useContext } from 'react';
 import { useAuth } from '@clerk/clerk-react';
 import { Organization } from '../types';
 import { useAuthStore } from '../store/authStore';
-import { organizationApi } from '../services/organizationApi';
 import { getCurrentSubdomain } from '../utils/tenant';
 
 interface TenantContextValue {
@@ -29,53 +28,8 @@ interface TenantProviderProps {
 
 export function TenantProvider({ children }: TenantProviderProps): React.JSX.Element {
   const { isSignedIn, isLoaded } = useAuth();
-  const { organization, isOrgLoading, orgError, isTokenReady } = useAuthStore();
-  const { setOrganization, setOrgLoading, setOrgError } = useAuthStore();
+  const { organization, isOrgLoading, orgError } = useAuthStore();
   const subdomain = getCurrentSubdomain();
-  // Track whether a fetch is already in-flight so re-renders don't double-fire.
-  const fetchingRef = useRef(false);
-
-  useEffect(() => {
-    // Only fetch org when: Clerk is loaded, user is signed in, token is ready, on a subdomain
-    if (!isLoaded || !isSignedIn || !isTokenReady || !subdomain) return;
-    // Use the store value directly via getState() so the effect doesn't re-run
-    // when organization changes — that would cancel an in-flight request.
-    if (useAuthStore.getState().organization) return;
-    if (fetchingRef.current) return; // already in-flight
-
-    fetchingRef.current = true;
-
-    async function loadOrg() {
-      setOrgLoading(true);
-      setOrgError(null);
-      try {
-        const data = await organizationApi.getOrganization();
-
-        // Verify the loaded org matches the subdomain the user navigated to
-        if (data.slug !== subdomain) {
-          setOrgError(
-            `This organization (${subdomain}) doesn't match your account. ` +
-            `Redirecting to your organization…`,
-          );
-          // Give the error a moment to render, then redirect
-          setTimeout(() => {
-            window.location.href = `${window.location.protocol}//${data.slug}.${window.location.hostname.split('.').slice(-2).join('.')}`;
-          }, 2500);
-          return;
-        }
-
-        setOrganization(data as unknown as import('../types').Organization);
-      } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : 'Failed to load organization';
-        setOrgError(msg);
-      } finally {
-        setOrgLoading(false);
-        fetchingRef.current = false;
-      }
-    }
-
-    void loadOrg();
-  }, [isLoaded, isSignedIn, isTokenReady, subdomain, setOrganization, setOrgLoading, setOrgError]);
 
   // On a subdomain: show loading / error states before rendering the app
   if (subdomain && isSignedIn && isLoaded) {

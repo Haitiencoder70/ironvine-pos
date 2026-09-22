@@ -1,3 +1,4 @@
+import { isQueuedMutation } from '../services/offlineSync';
 import {
   useQuery,
   useMutation,
@@ -92,7 +93,8 @@ export function useCreateCustomer(): UseMutationResult<
       void queryClient.invalidateQueries({ queryKey: customerKeys.lists() });
       toast.success(`Customer ${res.data.firstName} ${res.data.lastName} created`);
     },
-    onError: () => {
+    onError: (error) => {
+      if (isQueuedMutation(error)) return;
       if (useOfflineStore.getState().isOnline) {
         toast.error('Failed to create customer. Please try again.');
       }
@@ -116,7 +118,8 @@ export function useUpdateCustomer(): UseMutationResult<
       void queryClient.invalidateQueries({ queryKey: customerKeys.detail(res.data.id) });
       toast.success('Customer updated successfully');
     },
-    onError: () => {
+    onError: (error) => {
+      if (isQueuedMutation(error)) return;
       toast.error('Failed to update customer');
     },
   });
@@ -147,7 +150,8 @@ export function useDeleteCustomer(): UseMutationResult<
       void queryClient.invalidateQueries({ queryKey: customerKeys.lists() });
       toast.success('Customer deleted successfully');
     },
-    onError: () => {
+    onError: (error) => {
+      if (isQueuedMutation(error)) return;
       toast.error('Failed to delete customer');
     },
   });
