@@ -42,6 +42,8 @@ jobs:
             frontend/package-lock.json
       - run: npm ci --prefix backend
       - run: npm ci --prefix frontend
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
       - run: npm --prefix backend run db:generate
       - run: npm --prefix backend run db:migrate
       - run: npm --prefix backend run lint
@@ -52,6 +54,7 @@ jobs:
       - run: npm --prefix frontend run lint
       - run: npm --prefix frontend run typecheck
       - run: npm --prefix frontend run test:run
+      - run: npm run e2e:public
       - run: npm --prefix frontend run build
         env:
           VITE_API_URL: /api
