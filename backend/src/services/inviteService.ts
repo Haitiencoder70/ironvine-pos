@@ -111,6 +111,9 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;b
 
 export async function inviteUser(input: InviteUserInput): Promise<{ invite: OrganizationInvite; inviteLink: string }> {
   const { organizationId, role, invitedByClerkUserId } = input;
+  if (env.DEPLOYMENT_PROFILE === 'citadelle' && organizationId !== env.CITADELLE_ORGANIZATION_ID) {
+    throw new AppError(403, 'Organisation mismatch – access denied.', 'ORG_MISMATCH');
+  }
   const email = input.email.trim().toLowerCase();
   if (!['ADMIN', 'MANAGER', 'STAFF', 'VIEWER'].includes(role)) throw new AppError(400, 'Invalid invitation role.', 'INVALID_ROLE');
 
@@ -155,7 +158,7 @@ export async function inviteUser(input: InviteUserInput): Promise<{ invite: Orga
   }
 
   // Enforce user-seat limit
-  const maxUsers = org.maxUsers === -1
+  const maxUsers = env.DEPLOYMENT_PROFILE === 'citadelle' || org.maxUsers === -1
     ? Infinity
     : org.maxUsers;
   const currentUsers = await prisma.user.count({ where: { organizationId, isActive: true } });
@@ -213,6 +216,9 @@ export async function acceptInvite(input: AcceptInviteInput): Promise<AcceptInvi
   });
 
   if (!invite) throw new AppError(404, 'Invite not found.', 'INVITE_NOT_FOUND');
+  if (env.DEPLOYMENT_PROFILE === 'citadelle' && invite.organizationId !== env.CITADELLE_ORGANIZATION_ID) {
+    throw new AppError(404, 'Invite not found.', 'INVITE_NOT_FOUND');
+  }
   const profile = await clerkClient.users.getUser(clerkUserId);
   if (!profile.emailAddresses.some((email) => email.verification?.status === 'verified' && email.emailAddress.toLowerCase() === invite.email.toLowerCase())) {
     throw new AppError(403, 'Sign in with the verified invited email.', 'INVITE_EMAIL_MISMATCH');
@@ -244,7 +250,7 @@ export async function acceptInvite(input: AcceptInviteInput): Promise<AcceptInvi
     if (current.expiresAt <= new Date()) throw new AppError(410, 'Invite expired.', 'INVITE_EXPIRED');
     const org = await tx.organization.findUniqueOrThrow({ where: { id: orgId } });
     const seats = await tx.user.count({ where: { organizationId: orgId, isActive: true } });
-    if (!user.isActive && org.maxUsers !== -1 && seats >= org.maxUsers) throw new AppError(402, 'User seat limit reached.', 'PLAN_LIMIT_REACHED');
+    if (env.DEPLOYMENT_PROFILE === 'saas' && !user.isActive && org.maxUsers !== -1 && seats >= org.maxUsers) throw new AppError(402, 'User seat limit reached.', 'PLAN_LIMIT_REACHED');
     const memberships = await clerkClient.organizations.getOrganizationMembershipList({ organizationId: org.clerkOrgId, userId: [clerkUserId] });
     if (memberships.data.some((member) => member.publicUserData?.userId === clerkUserId)) {
       await clerkClient.organizations.updateOrganizationMembership({ organizationId: org.clerkOrgId, userId: clerkUserId, role: clerkRole(current.role) });
@@ -322,6 +328,9 @@ export async function getInviteByToken(token: string): Promise<OrganizationInvit
   });
 
   if (!invite)               throw new AppError(404, 'Invite not found.',           'INVITE_NOT_FOUND');
+  if (env.DEPLOYMENT_PROFILE === 'citadelle' && invite.organizationId !== env.CITADELLE_ORGANIZATION_ID) {
+    throw new AppError(404, 'Invite not found.', 'INVITE_NOT_FOUND');
+  }
   if (invite.acceptedAt)     throw new AppError(410, 'Invite already accepted.',     'INVITE_USED');
   if (invite.expiresAt < new Date()) throw new AppError(410, 'Invite has expired.', 'INVITE_EXPIRED');
 

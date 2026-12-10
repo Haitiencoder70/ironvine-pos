@@ -3,6 +3,7 @@ import { UserRole } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { AppError } from '../middleware/errorHandler';
 import { disconnectUserSockets } from '../lib/socket';
+import { env } from '../config/env';
 
 export function clerkRole(role: UserRole): string {
   // Only the actual owner needs Clerk administration; fine-grained local roles
@@ -34,7 +35,7 @@ export async function resolveActiveMembership(clerkUserId: string, organizationI
     }
     const org = await tx.organization.findUniqueOrThrow({ where: { id: organizationId } });
     const seats = await tx.user.count({ where: { organizationId, isActive: true } });
-    if (org.maxUsers !== -1 && seats >= org.maxUsers) throw new AppError(402, 'User seat limit reached.', 'PLAN_LIMIT_REACHED');
+    if (env.DEPLOYMENT_PROFILE === 'saas' && org.maxUsers !== -1 && seats >= org.maxUsers) throw new AppError(402, 'User seat limit reached.', 'PLAN_LIMIT_REACHED');
     return tx.user.create({ data: { clerkUserId, organizationId, email: email.toLowerCase(), firstName: profile.firstName ?? '', lastName: profile.lastName ?? '', avatarUrl: profile.imageUrl, role: 'STAFF', isActive: true, inviteAccepted: true } });
   });
 }

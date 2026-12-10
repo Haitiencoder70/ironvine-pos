@@ -4,7 +4,7 @@ import { SubscriptionPlan } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { AppError } from '../middleware/errorHandler';
 import { logger } from '../lib/logger';
-import { stripe, PRICE_IDS, isStripeConfigured } from '../config/stripe';
+import { getStripe, PRICE_IDS, isStripeConfigured } from '../config/stripe';
 import { env } from '../config/env';
 import { getPlanDbLimits, PLANS } from '../constants/plans';
 import { notifySubscriptionConfirmed, notifyPaymentFailed, notifyPaymentSuccess, notifySubscriptionCanceled } from './notificationService';
@@ -46,18 +46,18 @@ export async function createCheckoutSession(orgDbId: string, plan: 'STARTER' | '
     if (!org) throw new AppError(404, 'Organization not found', 'ORG_NOT_FOUND');
     const validatedReturn = validateReturnUrl(returnUrl, org.subdomain);
     if (org.stripeSubscriptionId) {
-      const existing = await stripe.subscriptions.retrieve(org.stripeSubscriptionId, STRIPE_OPTIONS);
+      const existing = await getStripe().subscriptions.retrieve(org.stripeSubscriptionId, STRIPE_OPTIONS);
       if (!TERMINAL.has(existing.status)) throw new AppError(409, 'Manage your existing subscription in the billing portal.', 'SUBSCRIPTION_EXISTS');
     }
     let customerId = org.stripeCustomerId;
     if (!customerId) {
-      const customer = await stripe.customers.create({ name: org.name, metadata: { orgDbId } }, { ...STRIPE_OPTIONS, idempotencyKey: `customer-${orgDbId}` });
+      const customer = await getStripe().customers.create({ name: org.name, metadata: { orgDbId } }, { ...STRIPE_OPTIONS, idempotencyKey: `customer-${orgDbId}` });
       customerId = customer.id;
       await tx.organization.update({ where: { id: orgDbId }, data: { stripeCustomerId: customerId } });
     }
-    const subscriptions = await stripe.subscriptions.list({ customer: customerId, status: 'all', limit: 100 }, STRIPE_OPTIONS);
+    const subscriptions = await getStripe().subscriptions.list({ customer: customerId, status: 'all', limit: 100 }, STRIPE_OPTIONS);
     if (subscriptions.data.some((subscription) => !TERMINAL.has(subscription.status))) throw new AppError(409, 'Manage your existing subscription in the billing portal.', 'SUBSCRIPTION_EXISTS');
-    const pending = await stripe.checkout.sessions.list({ customer: customerId, status: 'open', limit: 100 }, STRIPE_OPTIONS);
+    const pending = await getStripe().checkout.sessions.list({ customer: customerId, status: 'open', limit: 100 }, STRIPE_OPTIONS);
     for (const session of pending.data) {
       if (session.mode !== 'subscription') continue;
       if (session.metadata?.plan === plan && session.url) return session.url;
@@ -66,7 +66,7 @@ export async function createCheckoutSession(orgDbId: string, plan: 'STARTER' | '
     }
     const success = new URL(validatedReturn); success.searchParams.set('billing', 'success');
     const cancel = new URL(validatedReturn); cancel.searchParams.set('billing', 'canceled');
-    const session = await stripe.checkout.sessions.create({ mode: 'subscription', customer: customerId, line_items: [{ price: priceId, quantity: 1 }], success_url: success.toString(), cancel_url: cancel.toString(), metadata: { orgDbId, plan } }, { ...STRIPE_OPTIONS, idempotencyKey: `checkout-${orgDbId}-${attemptId}` });
+    const session = await getStripe().checkout.sessions.create({ mode: 'subscription', customer: customerId, line_items: [{ price: priceId, quantity: 1 }], success_url: success.toString(), cancel_url: cancel.toString(), metadata: { orgDbId, plan } }, { ...STRIPE_OPTIONS, idempotencyKey: `checkout-${orgDbId}-${attemptId}` });
     if (!session.url) throw new AppError(502, 'Failed to create checkout.', 'STRIPE_ERROR');
     return session.url;
   }, { timeout: 35000, maxWait: 10000 });
@@ -77,7 +77,7 @@ export async function createPortalSession(orgDbId: string, returnUrl: string): P
   if (!org) throw new AppError(404, 'Organization not found', 'ORG_NOT_FOUND');
   const validatedReturn = validateReturnUrl(returnUrl, org.subdomain);
   if (!org.stripeCustomerId) throw new AppError(400, 'Please start a subscription first.', 'NO_SUBSCRIPTION');
-  const session = await stripe.billingPortal.sessions.create({ customer: org.stripeCustomerId, return_url: validatedReturn }, STRIPE_OPTIONS);
+  const session = await getStripe().billingPortal.sessions.create({ customer: org.stripeCustomerId, return_url: validatedReturn }, STRIPE_OPTIONS);
   return session.url;
 }
 
@@ -103,10 +103,10 @@ export async function syncSubscription(event: Stripe.Event): Promise<void> {
     await tx.$queryRaw`SELECT id FROM organizations WHERE id = ${org.id} FOR UPDATE`;
     if (await tx.billingHistory.findUnique({ where: { stripeEventId: event.id } })) return null;
     const current = await tx.organization.findUniqueOrThrow({ where: { id: org.id } });
-    let subscription = await stripe.subscriptions.retrieve(reference.subscriptionId!, STRIPE_OPTIONS);
+    let subscription = await getStripe().subscriptions.retrieve(reference.subscriptionId!, STRIPE_OPTIONS);
     // Delayed events from an older subscription cannot replace a newer active one.
     if (current.stripeSubscriptionId && current.stripeSubscriptionId !== subscription.id) {
-      const stored = await stripe.subscriptions.retrieve(current.stripeSubscriptionId, STRIPE_OPTIONS);
+      const stored = await getStripe().subscriptions.retrieve(current.stripeSubscriptionId, STRIPE_OPTIONS);
       if (!TERMINAL.has(stored.status) || stored.created > subscription.created) subscription = stored;
     }
     if ((typeof subscription.customer === 'string' ? subscription.customer : subscription.customer.id) !== reference.customerId) throw new AppError(409, 'Subscription customer mismatch.', 'SUBSCRIPTION_CUSTOMER_MISMATCH');

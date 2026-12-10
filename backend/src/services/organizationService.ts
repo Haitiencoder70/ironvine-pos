@@ -84,6 +84,7 @@ function usageStat(current: number, max: number) {
 // ─── createOrganization ───────────────────────────────────────────────────────
 
 export async function createOrganization(input: CreateOrganizationInput): Promise<OrgWithOwner> {
+  if (env.DEPLOYMENT_PROFILE === 'citadelle') throw new AppError(403, 'Organization provisioning is disabled.', 'PROFILE_ROUTE_DISABLED');
   const {
     clerkOrgId,
     name,
@@ -338,6 +339,7 @@ export async function getOrganizationUsage(orgDbId: string): Promise<OrgUsageRes
 // Stripe subscription is cancelled immediately.
 
 export async function deleteOrganization(orgDbId: string, performedBy: string): Promise<void> {
+  if (env.DEPLOYMENT_PROFILE === 'citadelle') throw new AppError(403, 'The Citadelle organization cannot be deleted.', 'PROFILE_ROUTE_DISABLED');
   const org = await prisma.organization.findUnique({
     where:  { id: orgDbId },
     select: { id: true, name: true, stripeSubscriptionId: true, settings: true, users: { select: { email: true } } },
@@ -347,7 +349,7 @@ export async function deleteOrganization(orgDbId: string, performedBy: string): 
   const scheduledHardDeleteAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
 
   // Cancel Stripe subscription immediately (non-fatal if it fails)
-  if (org.stripeSubscriptionId && env.STRIPE_SECRET_KEY) {
+  if (env.DEPLOYMENT_PROFILE === 'saas' && org.stripeSubscriptionId && env.STRIPE_SECRET_KEY) {
     try {
       const stripe = new Stripe(env.STRIPE_SECRET_KEY, { apiVersion: '2025-02-24.acacia' });
       await stripe.subscriptions.cancel(org.stripeSubscriptionId);

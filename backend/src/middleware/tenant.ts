@@ -6,6 +6,7 @@ import { logger } from '../lib/logger';
 import { runWithTenantContext } from '../utils/tenantContext';
 import { cacheService } from '../services/cacheService';
 import { RESERVED_SUBDOMAINS } from '../constants/subdomains';
+import { env } from '../config/env';
 
 const ORG_CACHE_TTL = 300; // 5 minutes
 
@@ -71,6 +72,20 @@ export async function injectTenant(
   const authReq = req as AuthenticatedRequest;
 
   try {
+    if (env.DEPLOYMENT_PROFILE === 'citadelle') {
+      const org = await prisma.organization.findUnique({
+        where: { id: env.CITADELLE_ORGANIZATION_ID! },
+        select: { id: true, clerkOrgId: true },
+      });
+      if (!org) return next(new AppError(503, 'Citadelle organization is not configured.', 'CITADELLE_ORG_NOT_FOUND'));
+      if (!authReq.auth?.orgId || org.clerkOrgId !== authReq.auth.orgId) {
+        return next(new AppError(403, 'Organisation mismatch – access denied.', 'ORG_MISMATCH'));
+      }
+      req.organizationId = org.clerkOrgId;
+      req.organizationDbId = org.id;
+      runWithTenantContext({ organizationId: org.clerkOrgId, organizationDbId: org.id }, next);
+      return;
+    }
     // Also accept X-Organization-Slug header as a subdomain hint.
     // VITE_DEV_SUBDOMAIN is only honoured outside production to prevent silent
     // tenant collapse if the variable is accidentally set on a production host.

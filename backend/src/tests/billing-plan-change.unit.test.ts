@@ -4,7 +4,7 @@ const mockStripeUpdate = jest.fn(async () => ({ cancel_at: 200 }));
 jest.mock('../lib/prisma', () => ({ prisma: { organization: { findUnique: jest.fn(async () => mockOrganization), update: mockUpdate }, $transaction: jest.fn() } }));
 jest.mock('../lib/logger', () => ({ logger: { info: jest.fn(), error: jest.fn(), warn: jest.fn() } }));
 jest.mock('../config/env', () => ({ env: { STRIPE_SECRET_KEY: 'sk_test_fake', STRIPE_PRICE_PRO: 'price_pro' } }));
-jest.mock('../config/stripe', () => ({ stripe: { subscriptions: { retrieve: jest.fn(async () => ({ items: { data: [{ id: 'si_test' }] } })), update: mockStripeUpdate } }, PRICE_IDS: { PRO: 'price_pro' }, isStripeConfigured: true }));
+jest.mock('../config/stripe', () => ({ getStripe: () => ({ subscriptions: { retrieve: jest.fn(async () => ({ items: { data: [{ id: 'si_test' }] } })), update: mockStripeUpdate } }), PRICE_IDS: { PRO: 'price_pro' }, isStripeConfigured: true }));
 jest.mock('../services/organizationService', () => ({ createOrganization: jest.fn(), getOrganizationUsage: jest.fn() }));
 import { upgradeOrganization, downgradeOrganization } from '../services/provisioningService';
 

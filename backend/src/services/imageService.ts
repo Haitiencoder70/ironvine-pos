@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { prisma } from '../lib/prisma';
 import { logger } from '../lib/logger';
 import { AppError } from '../middleware/errorHandler';
+import { env } from '../config/env';
 import {
   validateImageFile,
   generateColoredPlaceholder,
@@ -98,7 +99,7 @@ export async function uploadImage(input: UploadImageInput): Promise<Image> {
         FROM images WHERE "organizationId" = ${organizationId}
       `;
       const storedBytes = mainObject!.bytes + thumbObject!.bytes;
-      if (Number(usage?.bytes ?? 0) + storedBytes > org.storageLimit) {
+      if (env.DEPLOYMENT_PROFILE === 'saas' && Number(usage?.bytes ?? 0) + storedBytes > org.storageLimit) {
         throw new AppError(402, 'Storage quota exceeded. Delete files or upgrade your plan.', 'STORAGE_LIMIT_REACHED');
       }
       return tx.image.create({ data: {

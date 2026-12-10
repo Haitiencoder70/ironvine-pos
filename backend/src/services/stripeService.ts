@@ -10,7 +10,7 @@ export {
   handlePaymentFailed,
 } from './billingService';
 
-import { stripe, PRICE_IDS, isStripeConfigured } from '../config/stripe';
+import { getStripe, PRICE_IDS, isStripeConfigured } from '../config/stripe';
 import { prisma } from '../lib/prisma';
 import { AppError } from '../middleware/errorHandler';
 import { logger } from '../lib/logger';
@@ -31,7 +31,7 @@ export async function createCustomer(
 
   if (org.stripeCustomerId) return org.stripeCustomerId;
 
-  const customer = await stripe.customers.create({
+  const customer = await getStripe().customers.create({
     email,
     name,
     metadata: { organizationId },
@@ -63,11 +63,11 @@ export async function upgradeSubscription(
     throw new AppError(400, 'No active subscription to upgrade', 'NO_SUBSCRIPTION');
   }
 
-  const subscription = await stripe.subscriptions.retrieve(org.stripeSubscriptionId, { timeout: 5000, maxNetworkRetries: 0 });
+  const subscription = await getStripe().subscriptions.retrieve(org.stripeSubscriptionId, { timeout: 5000, maxNetworkRetries: 0 });
   const itemId = subscription.items.data[0]?.id;
   if (!itemId) throw new AppError(500, 'Subscription has no line items', 'STRIPE_ERROR');
 
-  await stripe.subscriptions.update(org.stripeSubscriptionId, {
+  await getStripe().subscriptions.update(org.stripeSubscriptionId, {
     items: [{ id: itemId, price: newPriceId }],
     proration_behavior: 'always_invoice',
     payment_behavior: 'pending_if_incomplete',
@@ -88,7 +88,7 @@ export async function cancelSubscription(organizationId: string): Promise<void> 
     throw new AppError(400, 'No active subscription to cancel', 'NO_SUBSCRIPTION');
   }
 
-  const updated = await stripe.subscriptions.update(org.stripeSubscriptionId, {
+  const updated = await getStripe().subscriptions.update(org.stripeSubscriptionId, {
     cancel_at_period_end: true,
   }, { timeout: 5000, maxNetworkRetries: 0 });
 

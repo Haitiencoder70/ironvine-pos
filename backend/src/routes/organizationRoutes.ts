@@ -3,6 +3,7 @@ import rateLimit from 'express-rate-limit';
 import { clerkAuth } from '../middleware/auth';
 import { authorize } from '../middleware/authorize';
 import { withSystemDatabaseAccess } from '../middleware/systemDatabaseAccess';
+import { env } from '../config/env';
 import {
   getCurrent,
   update,
@@ -46,8 +47,10 @@ export const organizationRouter = Router();
 organizationRouter.get('/',      getCurrent);
 organizationRouter.get('/me',    getCurrent);   // alias used by frontend
 organizationRouter.patch('/',    authorize('settings:edit'), update);
-organizationRouter.patch('/subdomain', authorize('organization:manage'), updateSubdomain);
-organizationRouter.get('/usage', getUsage);
+if (env.DEPLOYMENT_PROFILE === 'saas') {
+  organizationRouter.patch('/subdomain', authorize('organization:manage'), updateSubdomain);
+  organizationRouter.get('/usage', getUsage);
+}
 
 // ── Team management ───────────────────────────────────────────────────────────
 organizationRouter.get('/team',                      authorize('users:view'), getTeam);
@@ -57,5 +60,7 @@ organizationRouter.delete('/team/:userId',            authorize('users:remove'),
 organizationRouter.patch('/team/:userId/role',        authorize('users:edit'), updateUserRole);
 
 // ── Billing ───────────────────────────────────────────────────────────────────
-organizationRouter.get('/billing',  authorize('billing:view'), getBilling);
-organizationRouter.get('/invoices', authorize('billing:view'), getInvoices);
+if (env.DEPLOYMENT_PROFILE === 'saas') {
+  organizationRouter.get('/billing',  authorize('billing:view'), getBilling);
+  organizationRouter.get('/invoices', authorize('billing:view'), getInvoices);
+}

@@ -71,7 +71,7 @@ const clerkProxyWildcard = rootDomain ? `https://*.${rootDomain}` : null;
 
 const clerkScriptSrc = [
   "'self'",
-  "https://js.stripe.com",
+  ...(env.DEPLOYMENT_PROFILE === 'saas' ? ["https://js.stripe.com"] : []),
   "https://browser.sentry-cdn.com",
   "https://clerk.dev",
   "https://*.clerk.accounts.dev",
@@ -93,7 +93,7 @@ app.use(helmet({
       scriptSrcElem: clerkScriptSrc,
       workerSrc: ["'self'", "blob:"],
       frameSrc: [
-        "https://js.stripe.com",
+        ...(env.DEPLOYMENT_PROFILE === 'saas' ? ["https://js.stripe.com"] : []),
         "https://clerk.dev",
         "https://*.clerk.accounts.dev",
         "https://*.clerk.com",
@@ -106,7 +106,7 @@ app.use(helmet({
         "'self'",
         "https://sentry.io",
         "https://*.sentry.io",
-        "https://api.stripe.com",
+        ...(env.DEPLOYMENT_PROFILE === 'saas' ? ["https://api.stripe.com"] : []),
         "https://clerk.dev",
         "https://*.clerk.accounts.dev",
         "https://*.clerk.com",
@@ -134,6 +134,8 @@ app.use(
         ...env.CORS_ORIGINS.split(',').map(o => o.trim()),
         env.FRONTEND_URL.trim()
       ];
+
+      if (env.DEPLOYMENT_PROFILE === 'citadelle') return callback(null, allowed.includes(origin));
 
       const isAllowed = allowed.some(a => {
         if (origin === a) return true;
@@ -183,20 +185,26 @@ const orgRateLimiter = rateLimit({
 app.use('/health', healthRouter);
 app.use('/api/health', healthRouter);
 
+if (env.DEPLOYMENT_PROFILE === 'citadelle') {
+  app.use(['/api/organizations', '/api/billing', '/api/tracking'], (_req, res) => {
+    res.status(404).json({ error: 'Route unavailable in this deployment profile.', code: 'PROFILE_ROUTE_DISABLED' });
+  });
+}
+
 // Plan catalog — GET only, no body needed, must be public.
 // Mounted first so no auth middleware can intercept it.
-app.use('/api/billing', publicBillingRouter);
+if (env.DEPLOYMENT_PROFILE === 'saas') app.use('/api/billing', publicBillingRouter);
 
 // Stripe webhook must be mounted before express.json so Stripe receives the
 // exact raw request body for signature verification.
-app.use('/api/billing', billingWebhookRouter);
+if (env.DEPLOYMENT_PROFILE === 'saas') app.use('/api/billing', billingWebhookRouter);
 
 app.use(express.json({ limit: '10mb' }));
 app.use(sanitizeInput);
 
 // ─── Public Routes ────────────────────────────────────────────────────────
 // Order tracking is unauthenticated (customers use a share link).
-app.use('/api/tracking', trackingRouter);
+if (env.DEPLOYMENT_PROFILE === 'saas') app.use('/api/tracking', trackingRouter);
 
 // ─── Stripe webhook (before clerkAuth — raw body, no Clerk JWT) ──────────
 
@@ -208,7 +216,7 @@ app.use('/api/organization', publicInviteRouter);
 app.use('/api', clerkAuth);
 
 // ─── Signup endpoints (auth but no tenant context yet) ───────────────────
-app.use('/api/organizations', organizationsRouter);
+if (env.DEPLOYMENT_PROFILE === 'saas') app.use('/api/organizations', organizationsRouter);
 
 // ─── Tenant + auth middleware chain ──────────────────────────────────────
 // Order matters:
@@ -242,7 +250,7 @@ app.use('/api/vendors',           vendorsRouter);
 app.use('/api/purchase-orders',   purchaseOrdersRouter);
 app.use('/api/shipments',         shipmentsRouter);
 app.use('/api/reports',           reportsRouter);
-app.use('/api/billing',           billingRouter);
+if (env.DEPLOYMENT_PROFILE === 'saas') app.use('/api/billing', billingRouter);
 app.use('/api/settings',          settingsRouter);
 app.use('/api/search',            searchRouter);
 app.use('/api/pos',               posRouter);

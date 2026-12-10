@@ -13,6 +13,7 @@ import {
 import { resetMonthlyCounters } from '../services/analyticsService';
 import { Prisma } from '@prisma/client';
 import { runWithSystemDatabaseAccess } from '../utils/tenantContext';
+import { env } from '../config/env';
 
 export async function runScheduledOnce(id: string, task: () => Promise<void>): Promise<boolean> {
   return runWithSystemDatabaseAccess('scheduled-job', async () => {
@@ -138,20 +139,11 @@ export function startScheduledJobs(): void {
       logger.error('[jobs] scheduled job could not be claimed', { id, error });
     });
   };
-  // Daily at 09:00 UTC
-  cron.schedule('0 9 * * *', () => {
-    run(`trials:${utcDay()}`, checkTrialsEnding);
-  });
-
-  // Daily at 10:00 UTC
-  cron.schedule('0 10 * * *', () => {
-    run(`limits:${utcDay()}`, checkPlanLimits);
-  });
-
-  // Every Monday at 08:00 UTC
-  cron.schedule('0 8 * * 1', () => {
-    run(`usage:${utcDay()}`, sendWeeklyUsageReports);
-  });
+  if (env.DEPLOYMENT_PROFILE === 'saas') {
+    cron.schedule('0 9 * * *', () => run(`trials:${utcDay()}`, checkTrialsEnding));
+    cron.schedule('0 10 * * *', () => run(`limits:${utcDay()}`, checkPlanLimits));
+    cron.schedule('0 8 * * 1', () => run(`usage:${utcDay()}`, sendWeeklyUsageReports));
+  }
 
   // 1st of each month at 00:05 UTC — snapshot monthly counters
   cron.schedule('5 0 1 * *', () => {
@@ -165,5 +157,5 @@ export function startScheduledJobs(): void {
     });
   });
 
-  logger.info('[jobs] Scheduled jobs registered (trials, limits, usage reports, monthly snapshots)');
+  logger.info(`[jobs] Scheduled jobs registered (${env.DEPLOYMENT_PROFILE === 'saas' ? 'trials, limits, usage reports, ' : ''}monthly snapshots)`);
 }

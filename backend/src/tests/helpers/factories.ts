@@ -11,6 +11,7 @@ const faker = {
   commerce: { department: () => `Apparel ${suffix()}`, productName: () => 'Test Tee', price: (range: { min: number; max: number }) => String(range.min) },
 };
 export async function createOrg(overrides: Partial<{
+  id: string;
   name: string;
   slug: string;
   subdomain: string;
@@ -21,6 +22,7 @@ export async function createOrg(overrides: Partial<{
   const plan = overrides.plan ?? 'FREE';
   return testPrisma.organization.create({
     data: {
+      id: overrides.id,
       clerkOrgId:        overrides.clerkOrgId ?? `org_${faker.string.alphanumeric(20)}`,
       slug,
       name:              overrides.name ?? faker.company.name(),

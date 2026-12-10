@@ -2,7 +2,7 @@ import type Stripe from 'stripe';
 import { randomUUID } from 'node:crypto';
 
 const mockRetrieve = jest.fn();
-jest.mock('../config/stripe', () => ({ stripe: { subscriptions: { retrieve: mockRetrieve } }, PRICE_IDS: { PRO: 'price_pro_test', STARTER: 'price_starter_test' }, isStripeConfigured: true }));
+jest.mock('../config/stripe', () => ({ getStripe: () => ({ subscriptions: { retrieve: mockRetrieve } }), PRICE_IDS: { PRO: 'price_pro_test', STARTER: 'price_starter_test' }, isStripeConfigured: true }));
 jest.mock('../services/notificationService', () => ({ notifySubscriptionConfirmed: jest.fn(), notifyPaymentFailed: jest.fn(), notifyPaymentSuccess: jest.fn(), notifySubscriptionCanceled: jest.fn() }));
 import { syncSubscription } from '../services/billingService';
 import { testPrisma } from './helpers/db';

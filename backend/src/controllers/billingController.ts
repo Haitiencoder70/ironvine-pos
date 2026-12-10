@@ -11,7 +11,7 @@ import { checkoutSchema, portalSchema } from '../validators/billing';
 import { AppError } from '../middleware/errorHandler';
 import { env } from '../config/env';
 import { logger } from '../lib/logger';
-import { stripe } from '../config/stripe';
+import { getStripe } from '../config/stripe';
 import { PLANS } from '../constants/plans';
 import { currentOrderPeriod } from '../middleware/usage';
 
@@ -106,7 +106,7 @@ export async function webhookHandler(req: Request, res: Response, next: NextFunc
 
   let event: Stripe.Event;
   try {
-    event = stripe.webhooks.constructEvent(req.body as Buffer, sig, secret);
+    event = getStripe().webhooks.constructEvent(req.body as Buffer, sig, secret);
   } catch (err) {
     logger.error('Webhook signature verification failed', { err });
     next(new AppError(400, 'Webhook signature verification failed', 'WEBHOOK_SIGNATURE_ERROR'));

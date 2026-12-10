@@ -3,6 +3,7 @@ import { prisma } from '../lib/prisma';
 import { AppError } from './errorHandler';
 import { logger } from '../lib/logger';
 import type { Organization } from '@prisma/client';
+import { env } from '../config/env';
 
 /** Quotas reset at midnight UTC on the first day of each calendar month. */
 export function currentOrderPeriod(now = new Date()): { gte: Date; lt: Date } {
@@ -10,6 +11,7 @@ export function currentOrderPeriod(now = new Date()): { gte: Date; lt: Date } {
 }
 
 export function assertOrganizationEntitlement(org: { plan: string; trialEndsAt: Date | null; subscriptionStatus: string | null }, now = new Date()): void {
+  if (env.DEPLOYMENT_PROFILE === 'citadelle') return;
   if (org.plan === 'FREE') {
     if (!org.trialEndsAt || org.trialEndsAt <= now) throw new AppError(402, 'Your trial has expired. Please upgrade to continue.', 'TRIAL_EXPIRED');
   } else if (org.subscriptionStatus !== 'active' && org.subscriptionStatus !== 'trialing') {
@@ -29,6 +31,7 @@ interface QuotaTransaction {
 
 /** Call inside the same transaction as insertion. All quota writers take this lock first. */
 export async function assertResourceCapacity(tx: QuotaTransaction, orgDbId: string, resource: QuotaResource, incoming = 1): Promise<void> {
+  if (env.DEPLOYMENT_PROFILE === 'citadelle') return;
   await tx.$queryRaw`SELECT id FROM organizations WHERE id = ${orgDbId} FOR UPDATE`;
   const org = await tx.organization.findUnique({ where: { id: orgDbId } });
   if (!org) throw new AppError(404, 'Organisation not found.', 'ORG_NOT_FOUND');
@@ -46,6 +49,7 @@ export async function assertResourceCapacity(tx: QuotaTransaction, orgDbId: stri
 
 /** Mount after active membership; reads and explicit billing recovery stay available. */
 export async function checkSubscriptionWriteAccess(req: Request, res: Response, next: NextFunction): Promise<void> {
+  if (env.DEPLOYMENT_PROFILE === 'citadelle') return next();
   const path = req.originalUrl.split('?')[0].replace(/\/$/, '');
   const recovery = new Set(['/api/billing/checkout', '/api/billing/portal']);
   if (['GET', 'HEAD', 'OPTIONS'].includes(req.method) || recovery.has(path)) return next();
@@ -101,6 +105,7 @@ function buildChecker(
   counter: (orgDbId: string) => Promise<number>,
 ) {
   return async (req: Request, _res: Response, next: NextFunction): Promise<void> => {
+    if (env.DEPLOYMENT_PROFILE === 'citadelle') return next();
     const orgDbId = req.organizationDbId;
     if (!orgDbId) {
       return next(new AppError(500, 'Organisation context missing.', 'NO_ORG'));
@@ -143,6 +148,7 @@ export async function checkTrialExpiry(
   _res: Response,
   next: NextFunction,
 ): Promise<void> {
+  if (env.DEPLOYMENT_PROFILE === 'citadelle') return next();
   const orgDbId = req.organizationDbId;
   if (!orgDbId) return next(new AppError(500, 'Organisation context missing.', 'NO_ORG'));
 
@@ -214,6 +220,7 @@ export async function checkStorageLimit(
   _res: Response,
   next: NextFunction,
 ): Promise<void> {
+  if (env.DEPLOYMENT_PROFILE === 'citadelle') return next();
   const orgDbId = req.organizationDbId;
   if (!orgDbId) {
     return next(new AppError(500, 'Organisation context missing.', 'NO_ORG'));

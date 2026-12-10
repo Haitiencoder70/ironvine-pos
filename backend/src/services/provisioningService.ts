@@ -8,12 +8,7 @@ import { createOrganization } from './organizationService';
 import { upgradeSubscription, cancelSubscription } from './stripeService';
 import { PRICE_IDS } from '../config/stripe';
 
-const resendKey = process.env['RESEND_API_KEY'] ?? (
-  process.env['NODE_ENV'] === 'production'
-    ? (() => { throw new Error('RESEND_API_KEY is required in production'); })()
-    : 're_dummy_key'
-);
-const resend = new Resend(resendKey as string);
+const resend = env.RESEND_API_KEY ? new Resend(env.RESEND_API_KEY) : null;
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -60,6 +55,7 @@ const VALID_DOWNGRADES: Record<SubscriptionPlan, SubscriptionPlan[]> = {
 // ─── Email helpers ────────────────────────────────────────────────────────────
 
 async function sendWelcomeEmail(to: string, firstName: string, orgName: string, slug: string): Promise<void> {
+  if (!resend) return;
   const rootDomain = (() => {
     try {
       return new URL(env.FRONTEND_URL).hostname.split('.').slice(-2).join('.');
@@ -109,6 +105,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;b
 // ─── Platform-owner notifications (internal, non-blocking) ──────────────────
 
 async function sendPlatformSignupNotification(input: ProvisionInput): Promise<void> {
+  if (!resend) return;
   const to = env.PLATFORM_NOTIFY_EMAIL;
   if (!to) return;
 
@@ -158,6 +155,7 @@ export async function sendPlatformUpgradeNotification(opts: {
   stripeCustomerId: string;
   stripeSubscriptionId: string;
 }): Promise<void> {
+  if (!resend) return;
   const to = env.PLATFORM_NOTIFY_EMAIL;
   if (!to) return;
 

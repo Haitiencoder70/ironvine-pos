@@ -4,6 +4,7 @@ import { prisma } from '../lib/prisma';
 import { AuthenticatedRequest } from '../types';
 import { AppError } from '../middleware/errorHandler';
 import { saveBrandingSchema } from '../validators/branding';
+import { env } from '../config/env';
 import {
   getBranding,
   saveBranding,
@@ -13,6 +14,7 @@ import {
 // ─── Plan gate helper ─────────────────────────────────────────────────────────
 
 async function requireBrandingPlan(orgId: string): Promise<void> {
+  if (env.DEPLOYMENT_PROFILE === 'citadelle') return;
   const org = await prisma.organization.findUniqueOrThrow({
     where: { id: orgId },
     select: { plan: true },

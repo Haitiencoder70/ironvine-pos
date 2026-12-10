@@ -18,7 +18,7 @@ const mockStripe = {
   billingPortal: { sessions: { create: jest.fn(async () => ({ url: 'https://billing.stripe.com/test' })) } },
 };
 jest.mock('../lib/prisma', () => ({ prisma: mockDb }));
-jest.mock('../config/stripe', () => ({ stripe: mockStripe, PRICE_IDS: { STARTER: 'price_starter', PRO: 'price_pro', ENTERPRISE: 'price_enterprise' }, isStripeConfigured: true }));
+jest.mock('../config/stripe', () => ({ getStripe: () => mockStripe, PRICE_IDS: { STARTER: 'price_starter', PRO: 'price_pro', ENTERPRISE: 'price_enterprise' }, isStripeConfigured: true }));
 jest.mock('../config/env', () => ({ env: { FRONTEND_URL: 'https://pos.printflowpos.com' } }));
 jest.mock('../lib/logger', () => ({ logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() } }));
 jest.mock('../services/notificationService', () => ({ notifySubscriptionConfirmed: jest.fn(), notifyPaymentFailed: jest.fn(), notifySubscriptionCanceled: jest.fn(), notifyPaymentSuccess: jest.fn() }));
