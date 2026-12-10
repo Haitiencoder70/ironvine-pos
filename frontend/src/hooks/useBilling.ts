@@ -3,6 +3,7 @@ import { useRef } from 'react';
 import { api } from '../lib/api';
 import toast from 'react-hot-toast';
 import { useIsReady } from './useIsReady';
+import { isCitadelle } from '../config/deploymentProfile';
 
 export interface BillingUsage {
   plan: 'FREE' | 'STARTER' | 'PRO' | 'ENTERPRISE';
@@ -27,7 +28,7 @@ export function useBillingUsage() {
       const res = await api.get<BillingUsage>('/billing/usage');
       return res.data;
     },
-    enabled: isReady,
+    enabled: isReady && !isCitadelle,
   });
 }
 
@@ -88,5 +89,6 @@ export function useBillingPlans() {
       return res.data;
     },
     staleTime: 10 * 60 * 1000,
+    enabled: !isCitadelle,
   });
 }

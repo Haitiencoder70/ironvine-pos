@@ -1,6 +1,7 @@
 const APP_DOMAIN = (import.meta.env['VITE_APP_DOMAIN'] as string | undefined) ?? 'yourapp.com';
 const VITE_API_URL = (import.meta.env['VITE_API_URL'] as string | undefined) ?? 'http://localhost:3001';
 const TENANT_SUBDOMAINS_ENABLED = import.meta.env['VITE_ENABLE_TENANT_SUBDOMAINS'] === 'true';
+const CITADELLE_PROFILE = import.meta.env['VITE_DEPLOYMENT_PROFILE'] === 'citadelle';
 
 /**
  * Extract the subdomain from the current hostname.
@@ -10,6 +11,7 @@ const TENANT_SUBDOMAINS_ENABLED = import.meta.env['VITE_ENABLE_TENANT_SUBDOMAINS
  * - "acme.localhost"     → "acme"
  */
 export function getCurrentSubdomain(): string | null {
+  if (CITADELLE_PROFILE) return null;
   // If a forced subdomain is provided via env (useful for Railway/single-tenant testing), use it globally
   const forcedSubdomain = import.meta.env['VITE_DEV_SUBDOMAIN'] as string | undefined;
   if (forcedSubdomain) {
@@ -57,6 +59,7 @@ export function isCentralAppDomain(): boolean {
 }
 
 export function shouldUseCentralAppDomain(): boolean {
+  if (CITADELLE_PROFILE) return false;
   const hostname = window.location.hostname;
   if (hostname === 'localhost' || hostname === '127.0.0.1') return false;
   if (TENANT_SUBDOMAINS_ENABLED) return false;

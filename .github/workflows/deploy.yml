@@ -40,8 +40,8 @@ jobs:
           cache-dependency-path: |
             backend/package-lock.json
             frontend/package-lock.json
-      - run: npm ci --prefix backend
-      - run: npm ci --prefix frontend
+      - run: npm ci --legacy-peer-deps --prefix backend
+      - run: npm ci --legacy-peer-deps --prefix frontend
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: npm --prefix backend run db:generate
@@ -59,6 +59,12 @@ jobs:
         env:
           VITE_API_URL: /api
           VITE_CLERK_PUBLISHABLE_KEY: pk_test_ZXhhbXBsZS5jbGVyay5hY2NvdW50cy5kZXYk
+      - name: Build Citadelle frontend profile
+        run: npm --prefix frontend run build
+        env:
+          VITE_API_URL: /api
+          VITE_CLERK_PUBLISHABLE_KEY: pk_test_ZXhhbXBsZS5jbGVyay5hY2NvdW50cy5kZXYk
+          VITE_DEPLOYMENT_PROFILE: citadelle
       - name: Build production container
         run: docker build --build-arg VITE_API_URL=/api --build-arg VITE_CLERK_PUBLISHABLE_KEY=pk_test_ZXhhbXBsZS5jbGVyay5hY2NvdW50cy5kZXYk -t printflow-verify .
 
@@ -72,7 +78,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: '22' }
       - run: sudo apt-get update && sudo apt-get install -y postgresql-client
-      - run: npm ci --prefix backend
+      - run: npm ci --legacy-peer-deps --prefix backend
       - name: Backup database and objects
         run: npm --prefix backend run backup
         env:

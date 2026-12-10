@@ -1,5 +1,6 @@
 import type { JSX } from 'react';
 import { SignIn } from '@clerk/clerk-react';
+import { isCitadelle } from '../config/deploymentProfile';
 
 export function SignInPage(): JSX.Element {
   return (
@@ -20,7 +21,8 @@ export function SignInPage(): JSX.Element {
           path="/sign-in"
           forceRedirectUrl="/dashboard"
           fallbackRedirectUrl="/dashboard"
-          signUpUrl="/signup"
+          signUpUrl={isCitadelle ? undefined : '/signup'}
+          withSignUp={!isCitadelle}
           appearance={{
             layout: {
               logoImageUrl: '/printflow-logo-horizontal.svg',

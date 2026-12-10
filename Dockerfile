@@ -11,14 +11,14 @@ RUN apk add --no-cache openssl
 # --- Build Backend ---
 COPY backend/package*.json ./backend/
 COPY backend/prisma ./backend/prisma/
-RUN cd backend && npm ci
+RUN cd backend && npm ci --legacy-peer-deps
 
 COPY backend/ ./backend/
 RUN cd backend && npx prisma generate && npm run build
 
 # --- Build Frontend ---
 COPY frontend/package*.json ./frontend/
-RUN cd frontend && npm ci
+RUN cd frontend && npm ci --legacy-peer-deps
 
 COPY frontend/ ./frontend/
 
@@ -30,6 +30,7 @@ ARG CLERK_PUBLISHABLE_KEY
 ARG VITE_APP_DOMAIN=printflowpos.com
 ARG VITE_DEV_SUBDOMAIN
 ARG VITE_ENABLE_TENANT_SUBDOMAINS=false
+ARG VITE_DEPLOYMENT_PROFILE=saas
 
 # Set them as ENV so Vite picks them up during build
 # Support both VITE_CLERK_PUBLISHABLE_KEY (Render style) and CLERK_PUBLISHABLE_KEY (legacy)
@@ -39,6 +40,7 @@ ENV VITE_CLERK_PUBLISHABLE_KEY=${VITE_CLERK_PUBLISHABLE_KEY:-$CLERK_PUBLISHABLE_
 ENV VITE_APP_DOMAIN=$VITE_APP_DOMAIN
 ENV VITE_DEV_SUBDOMAIN=$VITE_DEV_SUBDOMAIN
 ENV VITE_ENABLE_TENANT_SUBDOMAINS=$VITE_ENABLE_TENANT_SUBDOMAINS
+ENV VITE_DEPLOYMENT_PROFILE=$VITE_DEPLOYMENT_PROFILE
 
 RUN cd frontend && npm run build
 

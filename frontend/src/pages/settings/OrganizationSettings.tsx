@@ -11,6 +11,7 @@ import { RemoveUserModal } from '../../components/settings/RemoveUserModal';
 import { UpgradePlanModal } from '../../components/settings/UpgradePlanModal';
 import { AnalyticsPage } from './Analytics';
 import type { OrgSettings, OrgUser } from '../../types';
+import { isCitadelle } from '../../config/deploymentProfile';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -20,8 +21,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'general',  label: 'General' },
   { id: 'branding', label: 'Branding' },
   { id: 'team',     label: 'Team' },
-  { id: 'billing',  label: 'Billing' },
-  { id: 'usage',    label: 'Usage' },
+  ...(!isCitadelle ? [{ id: 'billing' as Tab, label: 'Billing' }, { id: 'usage' as Tab, label: 'Usage' }] : []),
 ];
 
 const TIMEZONES = [
@@ -147,7 +147,7 @@ function GeneralTab({ settings, onSave }: { settings: OrgSettings; onSave: (d: P
 function BrandingTab({ settings, plan }: { settings: OrgSettings; plan: string }) {
   const qc = useQueryClient();
   const logoRef = useRef<HTMLInputElement>(null);
-  const isPaid = plan !== 'FREE';
+  const isPaid = isCitadelle || plan !== 'FREE';
 
   const [primaryColor, setPrimaryColor] = useState('#2563eb');
   const [secondaryColor, setSecondaryColor] = useState('#7c3aed');
@@ -436,7 +436,7 @@ function BillingTab() {
         <UsageProgressBar label="Inventory Items" current={billing.usage.inventoryItems.current} max={billing.usage.inventoryItems.max} />
       </div>
 
-      {showUpgrade && <UpgradePlanModal onClose={() => setShowUpgrade(false)} />}
+      {!isCitadelle && showUpgrade && <UpgradePlanModal onClose={() => setShowUpgrade(false)} />}
     </div>
   );
 }
@@ -536,7 +536,7 @@ export function OrganizationSettingsPage(): React.JSX.Element {
     <div className="p-4 sm:p-6 max-w-4xl mx-auto space-y-6">
       <div>
         <h1 className="text-2xl font-bold text-slate-100">Organization Settings</h1>
-        <p className="text-sm text-slate-400 mt-0.5">Manage your organization profile, team, and subscription</p>
+        <p className="text-sm text-slate-400 mt-0.5">Manage your organization profile and team{isCitadelle ? '' : ', and subscription'}</p>
       </div>
 
       {/* Tab Bar */}
@@ -569,8 +569,8 @@ export function OrganizationSettingsPage(): React.JSX.Element {
               <BrandingTab settings={settings} plan={billing?.plan ?? 'FREE'} />
             )}
             {activeTab === 'team'    && <TeamTab />}
-            {activeTab === 'billing' && <BillingTab />}
-            {activeTab === 'usage'   && <UsageTab />}
+            {!isCitadelle && activeTab === 'billing' && <BillingTab />}
+            {!isCitadelle && activeTab === 'usage'   && <UsageTab />}
           </>
         )}
       </div>

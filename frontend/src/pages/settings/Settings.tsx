@@ -24,6 +24,7 @@ import { BrandingSettings } from './BrandingSettings';
 import { RolesPermissionsTab } from './RolesPermissions';
 import { useAuthStore } from '../../store/authStore';
 import type { OrgSettings, OrgUser, NotificationSettings } from '../../types';
+import { isCitadelle } from '../../config/deploymentProfile';
 
 // ─── Tab definition ───────────────────────────────────────────────────────────
 
@@ -32,7 +33,7 @@ type Tab = 'general' | 'users' | 'roles' | 'tax' | 'notifications' | 'integratio
 const TABS: { id: Tab; label: string; icon: React.ReactNode }[] = [
   { id: 'general', label: 'General', icon: <BuildingOfficeIcon className="h-5 w-5" /> },
   { id: 'users', label: 'Users', icon: <UsersIcon className="h-5 w-5" /> },
-  { id: 'billing', label: 'Billing', icon: <CreditCardIcon className="h-5 w-5" /> },
+  ...(!isCitadelle ? [{ id: 'billing' as Tab, label: 'Billing', icon: <CreditCardIcon className="h-5 w-5" /> }] : []),
   { id: 'roles', label: 'Roles & Permissions', icon: <ShieldCheckIcon className="h-5 w-5" /> },
   { id: 'tax', label: 'Tax & Pricing', icon: <CalculatorIcon className="h-5 w-5" /> },
   { id: 'notifications', label: 'Notifications', icon: <BellIcon className="h-5 w-5" /> },
@@ -594,7 +595,7 @@ function IntegrationsTab() {
     { name: 'Twilio', category: 'SMS', description: 'Send SMS updates to customers', logo: '💬', status: 'coming_soon' },
     { name: 'UPS API', category: 'Shipping', description: 'Real-time shipping rates and label printing', logo: '📦', status: 'coming_soon' },
     { name: 'FedEx API', category: 'Shipping', description: 'FedEx shipping rates and tracking', logo: '🚚', status: 'coming_soon' },
-    { name: 'Stripe', category: 'Payments', description: 'Accept card payments and subscriptions', logo: '💳', status: 'coming_soon' },
+    ...(!isCitadelle ? [{ name: 'Stripe', category: 'Payments', description: 'Accept card payments and subscriptions', logo: '💳', status: 'coming_soon' }] : []),
   ];
 
   return (
@@ -680,7 +681,7 @@ function ModulesTab({ settings, onSave }: { settings: OrgSettings; onSave: (data
 export function SettingsPage({ initialTab }: { initialTab?: Tab } = {}): React.JSX.Element {
   const [searchParams, setSearchParams] = useSearchParams();
   const [activeTab, setActiveTab] = useState<Tab>(() => {
-    if (initialTab) return initialTab;
+    if (initialTab && TABS.some(t => t.id === initialTab)) return initialTab;
     const p = searchParams.get('tab') as Tab;
     return TABS.some(t => t.id === p) ? p : 'general';
   });
@@ -760,7 +761,7 @@ export function SettingsPage({ initialTab }: { initialTab?: Tab } = {}): React.J
             {activeTab === 'notifications' && <NotificationsTab />}
             {activeTab === 'integrations' && <IntegrationsTab />}
             {activeTab === 'branding' && <BrandingSettings />}
-            {activeTab === 'billing' && <BillingTab />}
+            {!isCitadelle && activeTab === 'billing' && <BillingTab />}
             {activeTab === 'modules' && settings && (
               <ModulesTab settings={settings} onSave={(data) => updateMutation.mutate(data)} />
             )}

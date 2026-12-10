@@ -15,6 +15,7 @@ import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { useUiStore } from '../../store/uiStore';
 import { useSwipeBack } from '../../hooks/useSwipeBack';
 import { useQueryClient } from '@tanstack/react-query';
+import { isCitadelle } from '../../config/deploymentProfile';
 
 export function MainLayout(): React.JSX.Element {
   const [collapsed, setCollapsed] = useState(false);
@@ -32,6 +33,7 @@ export function MainLayout(): React.JSX.Element {
 
   // Listen for limit events fired by usePlanLimits
   useEffect(() => {
+    if (isCitadelle) return;
     function onPlanLimit(e: Event) {
       const msg = (e as CustomEvent<{ message: string }>).detail?.message;
       setUpgradeMessage(msg);
@@ -43,6 +45,7 @@ export function MainLayout(): React.JSX.Element {
 
   // Refresh billing usage every 5 minutes while the app is open
   useEffect(() => {
+    if (isCitadelle) return;
     const id = setInterval(() => {
       void qc.invalidateQueries({ queryKey: ['billing', 'usage'] });
     }, 5 * 60 * 1000);
@@ -120,8 +123,8 @@ export function MainLayout(): React.JSX.Element {
       {/* ── Main content area ── */}
       <div className="flex flex-col flex-1 min-w-0 overflow-hidden">
         {!isFocusMode && <TopBar />}
-        {!isFocusMode && <TrialBanner />}
-        {!isFocusMode && <PlanLimitBanner />}
+        {!isCitadelle && !isFocusMode && <TrialBanner />}
+        {!isCitadelle && !isFocusMode && <PlanLimitBanner />}
 
         {/* Scrollable page content — extra bottom padding on mobile for bottom nav */}
         <main className={`flex-1 overflow-y-auto ${isFocusMode ? 'pb-0' : 'pb-16 lg:pb-0'}`}>
@@ -169,7 +172,7 @@ export function MainLayout(): React.JSX.Element {
         </button>
       )}
 
-      {showUpgrade && (
+      {!isCitadelle && showUpgrade && (
         <UpgradeModal
           message={upgradeMessage}
           onClose={() => { setShowUpgrade(false); setUpgradeMessage(undefined); }}

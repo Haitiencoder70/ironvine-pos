@@ -102,7 +102,7 @@ api.interceptors.response.use((response) => {
   }
   const response = axios.isAxiosError(error) ? error.response : undefined;
   const data = response?.data as { error?: string; code?: string } | undefined;
-  if (response?.status === 409 && data?.code === 'ORG_SETUP_REQUIRED' && !/^\/(signup|sign-up)/.test(window.location.pathname)) window.location.href = '/signup';
+  if (import.meta.env.VITE_DEPLOYMENT_PROFILE !== 'citadelle' && response?.status === 409 && data?.code === 'ORG_SETUP_REQUIRED' && !/^\/(signup|sign-up)/.test(window.location.pathname)) window.location.href = '/signup';
   else if (response?.status === 402 && onPlanLimitExceeded) onPlanLimitExceeded(data?.error);
   else toast.error(data?.error ?? (error instanceof Error ? error.message : 'Unable to complete the request.'), { id: 'api-error' });
   return Promise.reject(error);

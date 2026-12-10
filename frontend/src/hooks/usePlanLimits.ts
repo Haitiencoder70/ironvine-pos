@@ -1,6 +1,7 @@
 import { useCallback } from 'react';
 import { useBillingUsage } from './useBilling';
 import { getLimitStatus, formatCount } from '../utils/formatUsage';
+import { isCitadelle } from '../config/deploymentProfile';
 
 // The upgrade modal handler is registered in App.tsx via setUpgradeModalHandler.
 // We trigger it here by posting a custom event that App.tsx listens for, so this
@@ -23,6 +24,7 @@ export function usePlanLimits() {
 
   /** Generic check: is a given limit type at capacity? */
   const isAtLimit = useCallback((type: LimitType): boolean => {
+    if (isCitadelle) return false;
     if (!billing) return false;
     const { current, max } = billing.usage[type];
     if (max === -1) return false;
@@ -31,6 +33,7 @@ export function usePlanLimits() {
 
   /** Show the upgrade modal with an optional message. */
   const showUpgradeModal = useCallback((message?: string) => {
+    if (isCitadelle) return;
     triggerUpgradeModal(message ?? "You've reached a limit on your current plan.");
   }, []);
 
@@ -40,6 +43,7 @@ export function usePlanLimits() {
     label: string,
     fireModal = true,
   ): LimitCheck => {
+    if (isCitadelle) return { allowed: true, message: '' };
     if (!billing) return { allowed: true, message: '' };
     const { current, max } = billing.usage[type];
     if (max === -1) return { allowed: true, message: `${label}: unlimited` };
@@ -64,9 +68,9 @@ export function usePlanLimits() {
     return { allowed: true, message: 'Storage: unlimited' };
   }, []);
 
-  const canUseBranding = billing
+  const canUseBranding = isCitadelle || (billing
     ? billing.plan === 'PRO' || billing.plan === 'ENTERPRISE'
-    : false;
+    : false);
 
   const canUseCustomDomain = billing
     ? billing.plan === 'ENTERPRISE'

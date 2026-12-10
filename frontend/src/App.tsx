@@ -8,6 +8,7 @@ import { UpgradeModal } from '@/components/UpgradeModal';
 import { setUpgradeModalHandler } from '@/lib/api';
 import { getCentralAppUrl, isCentralAppDomain, isMainDomain, shouldUseCentralAppDomain } from '@/utils/tenant';
 import { useBranding } from '@/hooks/useBranding';
+import { isCitadelle } from '@/config/deploymentProfile';
 
 // Lazy-load every page bundle so only the current route's JS is downloaded
 const OrganizationSignup = lazy(() => import('@/pages/signup/OrganizationSignup').then(m => ({ default: m.OrganizationSignup })));
@@ -64,6 +65,7 @@ const mainDomainRouter = createBrowserRouter([
  * visitor is signed out.
  */
 function AppIndex(): React.JSX.Element {
+  if (isCitadelle) return <Navigate to="/dashboard" replace />;
   if (isCentralAppDomain()) {
     return <Suspense fallback={<PageFallback />}><LandingPage /></Suspense>;
   }
@@ -87,15 +89,15 @@ const appRouter = createBrowserRouter([
   {
     // Support both /signup and /sign-up (Clerk uses the hyphenated version)
     path: '/signup',
-    element: <Suspense fallback={<PageFallback />}><OrganizationSignup /></Suspense>,
+    element: isCitadelle ? <Navigate to="/sign-in" replace /> : <Suspense fallback={<PageFallback />}><OrganizationSignup /></Suspense>,
   },
   {
     path: '/sign-up/*',
-    element: <Suspense fallback={<PageFallback />}><OrganizationSignup /></Suspense>,
+    element: isCitadelle ? <Navigate to="/sign-in" replace /> : <Suspense fallback={<PageFallback />}><OrganizationSignup /></Suspense>,
   },
   {
     path: '/pricing',
-    element: <Suspense fallback={<PageFallback />}><PricingPage /></Suspense>,
+    element: isCitadelle ? <Navigate to="/sign-in" replace /> : <Suspense fallback={<PageFallback />}><PricingPage /></Suspense>,
   },
   {
     element: <ProtectedRoute />,
@@ -188,6 +190,7 @@ export function App(): React.JSX.Element {
   const [showUpgrade, setShowUpgrade] = useState(false);
 
   useEffect(() => {
+    if (isCitadelle) return;
     setUpgradeModalHandler((msg) => {
       setUpgradeMessage(msg);
       setShowUpgrade(true);
@@ -195,22 +198,22 @@ export function App(): React.JSX.Element {
   }, []);
 
   useEffect(() => {
-    if (shouldUseCentralAppDomain()) {
+    if (!isCitadelle && shouldUseCentralAppDomain()) {
       window.location.replace(getCentralAppUrl());
     }
   }, []);
 
-  if (shouldUseCentralAppDomain()) {
+  if (!isCitadelle && shouldUseCentralAppDomain()) {
     return <PageFallback />;
   }
 
-  const router = isMainDomain() && !isCentralAppDomain() ? mainDomainRouter : appRouter;
+  const router = isCitadelle ? appRouter : isMainDomain() && !isCentralAppDomain() ? mainDomainRouter : appRouter;
 
   return (
     <TenantProvider>
       <BrandingLoader />
       <RouterProvider router={router} />
-      {showUpgrade && (
+      {!isCitadelle && showUpgrade && (
         <UpgradeModal
           message={upgradeMessage}
           onClose={() => { setShowUpgrade(false); setUpgradeMessage(undefined); }}
