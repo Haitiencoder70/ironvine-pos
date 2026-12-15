@@ -1,47 +1,27 @@
 # Citadelle deployment profile
 
-PrintFlow remains one codebase. The default `saas` profile keeps the current public signup, Stripe subscription billing, trial and plan limits, tenant subdomains, and billing jobs. The `citadelle` profile is for one private business deployment.
+PrintFlow remains one codebase. SaaS is the default and retains Clerk, Stripe subscriptions, public organization signup, and multiple tenants. Citadelle pins all access to one existing business organization and disables subscription billing, trials, quotas, public signup, and public tracking.
 
-## What changes in Citadelle
+## Authentication
 
-- `DEPLOYMENT_PROFILE=citadelle` disables Stripe billing APIs and webhooks, public organization signup, public order tracking, subscription write gates, trials, resource quotas, and subscription jobs. It does not require Stripe or Resend credentials.
-- `CITADELLE_ORGANIZATION_ID` pins every authenticated request to one existing `organizations.id`. The verified Clerk session must belong to that row's `clerkOrgId`; active local membership and normal role permissions still apply. Other organization rows are inaccessible through the app. Invitation tokens for other organizations are rejected.
-- Owner and authorized staff can still manage orders, customers, products, inventory, POS sales, reports, and team invitations. Cash, card, and split POS payments remain records of money collected externally. **PrintFlow does not charge a card or process a payment.** Activity logs still record sales and permission denials.
-- The frontend build must set `VITE_DEPLOYMENT_PROFILE=citadelle`. It opens at the dashboard sign-in flow and hides signup, pricing, billing, trial, quota, and upgrade controls. The backend remains the security boundary.
-- Existing plan and Stripe columns remain in the schema for future SaaS use. No migration deletes them and no Citadelle startup path calls Stripe for entitlement validation.
+Set `DEPLOYMENT_PROFILE=citadelle` and `AUTH_PROVIDER=oidc` to use a self-hosted standards-compliant OIDC provider such as Authentik. Clerk credentials and availability are unnecessary in that mode. `AUTH_PROVIDER=clerk` remains available for a staged cutover. Match the frontend build with `VITE_DEPLOYMENT_PROFILE=citadelle` and `VITE_AUTH_PROVIDER=oidc`.
 
-## Inputs and build
+The OIDC backend uses Authorization Code Flow with PKCE, state, nonce, and verified ID tokens through `openid-client`. Browser sessions use an opaque HttpOnly, Secure in production, SameSite=Lax cookie. The server stores only a token hash, checks local active membership for every request, and expires sessions after eight hours. State-changing API calls require the exact frontend Origin. Socket connections require a same-origin valid session. The OIDC client secret never enters frontend code.
 
-Copy `.env.citadelle.example` to `.env.citadelle` and replace placeholders with your private deployment values. Keep that file outside Git. Use the existing business organization's **database row ID** for `CITADELLE_ORGANIZATION_ID`, and confirm its `clerkOrgId` matches the Clerk organization used by staff. A mismatch fails closed with `ORG_MISMATCH`.
+An Authentik account without an explicit `(issuer, subject)` link to an active employee is denied. PrintFlow still determines local roles, custom permissions, tenant access, and audit attribution. No email claim automatically links an account. Onboard employees through the administrator CLI documented in [PRINTFLOW_AUTH_001.md](PRINTFLOW_AUTH_001.md). Existing `clerkUserId` and `clerkOrgId` values remain as durable aliases so historical records are not rewritten.
 
-The example Compose file builds a Citadelle frontend and sets the backend profile. Supply the same env file to Compose for build interpolation:
+## Deployment inputs
 
-```sh
-docker compose --env-file .env.citadelle -f compose.citadelle.yml build
-docker compose --env-file .env.citadelle -f compose.citadelle.yml up -d app
-docker compose --env-file .env.citadelle -f compose.citadelle.yml ps
-```
+Copy `.env.citadelle.example` to `.env.citadelle` outside Git. Set `CITADELLE_ORGANIZATION_ID` to the existing `organizations.id`. Use the final HTTPS application origin for `FRONTEND_URL`, `OIDC_REDIRECT_URI`, and `OIDC_POST_LOGOUT_REDIRECT_URI`; register both redirect URLs exactly with the identity provider. Set `OIDC_ISSUER_URL` to the provider's actual issuer URL. The proposed Authentik host is `auth.adequatemedia.net`; the final application host has not been assigned and is not hardcoded.
 
-The app listens on port 3001 and the example publishes it only on the VM's loopback address. Put Traefik on the same host, or change the port binding to the VM's private service address and restrict access with OPNsense. Route HTTPS and WebSocket traffic to port 3001. `/health` reports database readiness. Set `FRONTEND_URL` and `CORS_ORIGINS` to the private HTTPS origin. Do not expose this app to a public DNS record while it depends on private network access controls.
-
-## Database and storage
-
-The initial Citadelle profile still uses Clerk for identity and S3-compatible object storage for uploads. `DATABASE_URL` can point to standard PostgreSQL; `DIRECT_URL` is used by Prisma migrations and should connect directly. Existing Neon, R2, and Clerk data is **not** copied or modified by enabling the profile. Moving those services locally is separate migration work.
-
-Before a real database cutover, take and verify a database backup and object storage backup. Run pending migrations against a restored test database first. After checking the target and backup, run the explicit migration job once:
+The example Compose file binds port 3001 to the VM loopback interface. Put Traefik on that host or change the binding to a private service address with OPNsense restrictions. Proxy HTTPS and WebSockets. `/health` reports database readiness. The app container does not run migrations automatically. After backup and isolated restore testing, the explicit maintenance command is:
 
 ```sh
 docker compose --env-file .env.citadelle -f compose.citadelle.yml --profile maintenance run --rm migrate
 ```
 
-The app container does not run migrations at startup. Do not point this command at production until the migration and rollback plan has been reviewed with the infrastructure engineer.
+The additive migration creates identity mapping and session tables. It does not rewrite existing users, business data, or audit rows. Back up and verify PostgreSQL, object storage, and configuration before cutover. Keep the original database and Clerk configuration available for rollback. Rebuild with matching Clerk frontend flags and `AUTH_PROVIDER=clerk` if rollback is required; the new tables can remain unused.
 
-Create staff through the existing owner invitation workflow. The API returns an invitation link even if optional Resend email delivery is unavailable. Configure the Clerk instance for invitation-only signups as an additional identity-provider control; the Citadelle app itself exposes no organization registration route and rejects users without matching organization membership.
+Cash, card, and split POS entries record money collected externally. PrintFlow does not charge cards. Local PostgreSQL and Authentik can avoid a public-internet dependency for login and core writes, but hosted R2 uploads, email, and telemetry remain external until separately migrated. An established local session lasts at most eight hours if the identity provider is unavailable; fresh login requires it.
 
-## Verification
-
-`backend/src/tests/citadelle-profile.unit.test.ts` checks production app import with no Stripe credentials, blocked signup/billing routes, organization binding, and an authorized staff permission path without quota checks. `backend/src/tests/citadelle-transactions.test.ts` uses an isolated PostgreSQL test database to record cash, externally collected card, and split sales after an expired trial and exhausted quota, then checks order and audit records. Existing SaaS billing tests still run under the default profile.
-
-Run backend unit tests and typecheck, then integration tests against a disposable PostgreSQL database named with a `_test` suffix. The repository's integration setup refuses non-loopback or non-test database URLs. Run frontend typecheck, lint, and build with `VITE_DEPLOYMENT_PROFILE=citadelle` and a Clerk publishable key.
-
-This profile removes **subscription** dependencies. Fresh Clerk sign-in and organization invitation acceptance still require Clerk connectivity; hosted R2 uploads still require network access until storage is moved locally. Full internet-outage operation needs a separate identity and storage migration with tested offline workflows.
+Run the backend tests, typecheck, lint, build, and isolated PostgreSQL migration and transaction tests. Build both SaaS and OIDC frontends. CI includes both container builds and an isolated PostgreSQL 15 service. See [PRINTFLOW_AUTH_001.md](PRINTFLOW_AUTH_001.md) for the inventory, linking procedure, recovery paths, and verification limits.

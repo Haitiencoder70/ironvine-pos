@@ -1,5 +1,4 @@
 import { createContext, useContext } from 'react';
-import { useAuth } from '@clerk/clerk-react';
 import { Organization } from '../types';
 import { useAuthStore } from '../store/authStore';
 import { getCurrentSubdomain } from '../utils/tenant';
@@ -27,12 +26,11 @@ interface TenantProviderProps {
 }
 
 export function TenantProvider({ children }: TenantProviderProps): React.JSX.Element {
-  const { isSignedIn, isLoaded } = useAuth();
-  const { organization, isOrgLoading, orgError } = useAuthStore();
+  const { organization, isOrgLoading, orgError, isTokenReady } = useAuthStore();
   const subdomain = getCurrentSubdomain();
 
   // On a subdomain: show loading / error states before rendering the app
-  if (subdomain && isSignedIn && isLoaded) {
+  if (subdomain && isTokenReady) {
     if (isOrgLoading) {
       return (
         <div className="flex items-center justify-center min-h-screen bg-gray-50">

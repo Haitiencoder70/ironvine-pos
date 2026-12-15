@@ -1,14 +1,27 @@
-import { Outlet } from 'react-router-dom';
+import { Outlet, Navigate } from 'react-router-dom';
 import { SignedIn, SignedOut, RedirectToSignIn, useAuth } from '@clerk/clerk-react';
 import { useAuthStore } from '../../store/authStore';
 import { identityKey } from '../../lib/browserIdentity';
 import type { User } from '../../types';
+import { isOidc } from '../../config/deploymentProfile';
 
 interface ProtectedRouteProps {
   allowedRoles?: User['role'][];
 }
 
 export function ProtectedRoute({ allowedRoles }: ProtectedRouteProps): React.JSX.Element {
+  return isOidc ? <OidcProtectedRoute allowedRoles={allowedRoles} /> : <ClerkProtectedRoute allowedRoles={allowedRoles} />;
+}
+
+function OidcProtectedRoute({ allowedRoles }: ProtectedRouteProps): React.JSX.Element {
+  const { user, isTokenReady, identityKey: verifiedKey, oidcSessionChecked } = useAuthStore();
+  if (!oidcSessionChecked) return <div className="flex min-h-screen items-center justify-center p-6" role="status">Verifying your account…</div>;
+  if (!user || !isTokenReady || !verifiedKey) return <Navigate to="/sign-in" replace />;
+  if (allowedRoles && !allowedRoles.includes(user.role)) return <div className="flex min-h-screen items-center justify-center p-6">Access Denied</div>;
+  return <Outlet key={verifiedKey} />;
+}
+
+function ClerkProtectedRoute({ allowedRoles }: ProtectedRouteProps): React.JSX.Element {
   const { user, isTokenReady, identityKey: verifiedKey, orgError } = useAuthStore();
   const { userId, orgId, isSignedIn } = useAuth();
   const expectedKey = userId && orgId ? identityKey({ userId, organizationId: orgId, slug: null }) : null;

@@ -18,7 +18,10 @@ import {
   TagIcon,
 } from '@heroicons/react/24/outline';
 import { clsx } from 'clsx';
+import toast from 'react-hot-toast';
 import { useClerk } from '@clerk/clerk-react';
+import { isOidc } from '../../config/deploymentProfile';
+import { resetBrowserSession } from '../../lib/sessionLifecycle';
 import { useUiStore } from '../../store/uiStore';
 import { useAuthStore } from '../../store/authStore';
 import { usePermissions } from '../../hooks/usePermissions';
@@ -72,14 +75,41 @@ interface SidebarProps {
 }
 
 export function Sidebar({ collapsed, onToggleCollapse }: SidebarProps): React.JSX.Element {
+  return isOidc
+    ? <OidcSidebar collapsed={collapsed} onToggleCollapse={onToggleCollapse} />
+    : <ClerkSidebar collapsed={collapsed} onToggleCollapse={onToggleCollapse} />;
+}
+
+function ClerkSidebar(props: SidebarProps): React.JSX.Element {
+  const { signOut } = useClerk();
+  return <SidebarBody {...props} onSignOut={() => { void signOut(); }} />;
+}
+
+function OidcSidebar(props: SidebarProps): React.JSX.Element {
+  const signOut = async (): Promise<void> => {
+    try {
+      const response = await fetch('/api/oidc/logout', { method: 'POST', credentials: 'same-origin' });
+      if (!response.ok) throw new Error('Could not end this session.');
+      const result: unknown = await response.json();
+      let logoutUrl: string | null = null;
+      if (typeof result === 'object' && result !== null && 'logoutUrl' in result && typeof result.logoutUrl === 'string') logoutUrl = result.logoutUrl;
+      resetBrowserSession(null);
+      window.location.assign(logoutUrl ?? '/sign-in');
+    } catch {
+      toast.error('Sign out failed. Please try again.');
+    }
+  };
+  return <SidebarBody {...props} onSignOut={() => { void signOut(); }} />;
+}
+
+function SidebarBody({ collapsed, onToggleCollapse, onSignOut }: SidebarProps & { onSignOut: () => void }): React.JSX.Element {
   const { setSidebarOpen } = useUiStore();
   const { user, organization } = useAuthStore();
-  const { signOut } = useClerk();
   const { canAny } = usePermissions();
   const location = useLocation();
 
   const handleNavClick = (): void => setSidebarOpen(false);
-  const handleSignOut = (): void => { void signOut(); };
+  const handleSignOut = onSignOut;
 
   const displayName = user
     ? `${user.firstName} ${user.lastName}`.trim() || user.email

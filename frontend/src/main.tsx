@@ -20,12 +20,26 @@ import { Toaster } from 'react-hot-toast';
 import { App } from './App';
 import { queryClient } from './lib/queryClient';
 import { AuthSync } from './components/auth/AuthSync';
+import { OidcAuthSync } from './components/auth/OidcAuthSync';
+import { isOidc } from './config/deploymentProfile';
 import { IntercomWidget } from './components/support/IntercomWidget';
 import { OrderTrackingPage } from './pages/public/OrderTrackingPage';
 import { StatusPage } from './pages/public/StatusPage';
 import './index.css';
 
 const PUBLISHABLE_KEY = import.meta.env['VITE_CLERK_PUBLISHABLE_KEY'] as string | undefined;
+
+function ApplicationShell(): React.JSX.Element {
+  return (
+    <QueryClientProvider client={queryClient}>
+      {isOidc ? <OidcAuthSync /> : <AuthSync />}
+      {!isOidc && <IntercomWidget />}
+      <App />
+      <Toaster position="top-right" toastOptions={{ duration: 4000, style: { borderRadius: '12px', minHeight: '44px' } }} />
+      {import.meta.env.DEV && <ReactQueryDevtools initialIsOpen={false} />}
+    </QueryClientProvider>
+  );
+}
 
 // Remove legacy shared API caches before authenticated requests can run.
 if ('caches' in window) {
@@ -44,11 +58,11 @@ if (publicUtilityRoute) {
   ]);
   root.render(<RouterProvider router={utilityRouter} />);
 } else {
-  if (!PUBLISHABLE_KEY) throw new Error('Missing VITE_CLERK_PUBLISHABLE_KEY environment variable');
+  if (!isOidc && !PUBLISHABLE_KEY) throw new Error('Missing VITE_CLERK_PUBLISHABLE_KEY environment variable');
   root.render(
   <React.StrictMode>
-    <ClerkProvider
-      publishableKey={PUBLISHABLE_KEY}
+    {isOidc ? <ApplicationShell /> : <ClerkProvider
+      publishableKey={PUBLISHABLE_KEY!}
       signInFallbackRedirectUrl="/dashboard"
       appearance={{
         layout: {
@@ -71,20 +85,8 @@ if (publicUtilityRoute) {
         },
       }}
     >
-      <QueryClientProvider client={queryClient}>
-        <AuthSync />
-        <IntercomWidget />
-        <App />
-        <Toaster
-          position="top-right"
-          toastOptions={{
-            duration: 4000,
-            style: { borderRadius: '12px', minHeight: '44px' },
-          }}
-        />
-        {import.meta.env.DEV && <ReactQueryDevtools initialIsOpen={false} />}
-      </QueryClientProvider>
-    </ClerkProvider>
+      <ApplicationShell />
+    </ClerkProvider>}
   </React.StrictMode>,
 );
 }

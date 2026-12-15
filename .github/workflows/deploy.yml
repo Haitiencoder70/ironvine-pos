@@ -65,8 +65,17 @@ jobs:
           VITE_API_URL: /api
           VITE_CLERK_PUBLISHABLE_KEY: pk_test_ZXhhbXBsZS5jbGVyay5hY2NvdW50cy5kZXYk
           VITE_DEPLOYMENT_PROFILE: citadelle
+          VITE_AUTH_PROVIDER: clerk
+      - name: Build Citadelle OIDC frontend without Clerk credentials
+        run: npm --prefix frontend run build
+        env:
+          VITE_API_URL: /api
+          VITE_DEPLOYMENT_PROFILE: citadelle
+          VITE_AUTH_PROVIDER: oidc
       - name: Build production container
         run: docker build --build-arg VITE_API_URL=/api --build-arg VITE_CLERK_PUBLISHABLE_KEY=pk_test_ZXhhbXBsZS5jbGVyay5hY2NvdW50cy5kZXYk -t printflow-verify .
+      - name: Build Citadelle OIDC container without Clerk credentials
+        run: docker build --build-arg VITE_API_URL=/api --build-arg VITE_DEPLOYMENT_PROFILE=citadelle --build-arg VITE_AUTH_PROVIDER=oidc -t printflow-citadelle-verify .
 
   release:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'

@@ -159,7 +159,7 @@ export function AddEditUserPage(): React.JSX.Element {
             )}
           />
           {errors.email && <p className="mt-1 text-xs text-red-400">{errors.email}</p>}
-          {!isNew && <p className="mt-1 text-xs text-slate-500">Email cannot be changed here — managed via Clerk account settings</p>}
+          {!isNew && <p className="mt-1 text-xs text-slate-500">Email cannot be changed here — managed by your identity administrator</p>}
         </div>
 
         {/* Role */}

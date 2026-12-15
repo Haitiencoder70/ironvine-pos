@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isOidc } from '../config/deploymentProfile';
 export interface BrowserIdentity { userId: string; organizationId: string; slug: string | null }
 export interface IdentitySnapshot { key: string; generation: number; identity: BrowserIdentity; signal: AbortSignal }
 let current: BrowserIdentity | null = null;
@@ -27,6 +28,16 @@ export function setIdentityTokenProvider(provider: (() => Promise<string | null>
 const tokenIdentitySchema = z.object({ sub: z.string(), org_id: z.string().optional(), o: z.object({ id: z.string() }).optional() });
 export async function freshIdentityToken(snapshot: IdentitySnapshot): Promise<string> {
   if (!isCurrentIdentity(snapshot)) throw new Error('Your account changed. Please reopen this page.');
+  if (isOidc) {
+    const response = await fetch('/api/oidc/session', { credentials: 'same-origin', cache: 'no-store' });
+    if (!response.ok) throw new Error('Your session has expired. Sign in to continue.');
+    const data: unknown = await response.json();
+    const session = z.object({ data: z.object({ userId: z.string(), organizationId: z.string() }) }).parse(data).data;
+    if (!isCurrentIdentity(snapshot) || session.userId !== snapshot.identity.userId || session.organizationId !== snapshot.identity.organizationId) {
+      throw new Error('Session belongs to another employee.');
+    }
+    return '';
+  }
   const token = await tokenProvider?.();
   if (!token || !isCurrentIdentity(snapshot)) throw new Error('Your session changed. Sign in to continue.');
   // Clerk verifies/authenticates the token; this comparison prevents a token

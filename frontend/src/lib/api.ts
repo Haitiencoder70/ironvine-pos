@@ -62,7 +62,10 @@ api.interceptors.request.use(async (config: InternalAxiosRequestConfig) => {
       }
       try {
         assertCurrent();
-        if (snapshot && navigator.onLine) request.headers['Authorization'] = `Bearer ${await freshIdentityToken(snapshot)}`;
+        if (snapshot && navigator.onLine) {
+          const freshToken = await freshIdentityToken(snapshot);
+          if (freshToken) request.headers['Authorization'] = `Bearer ${freshToken}`;
+        }
         if (!navigator.onLine) {
           const cached = await readCached();
           if (cached) return cached;

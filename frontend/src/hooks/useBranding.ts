@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { useAuth } from '@clerk/clerk-react';
+import { useAuthStore } from '../store/authStore';
 import { api } from '../lib/api';
 import { getCurrentSubdomain } from '../utils/tenant';
 
@@ -49,7 +49,7 @@ function applyCustomCSS(css: string | null): void {
 
 export function useBranding() {
   const isSubdomain = !!getCurrentSubdomain();
-  const { isSignedIn } = useAuth();
+  const isSignedIn = useAuthStore(state => state.isTokenReady);
 
   const query = useQuery<OrgBranding>({
     queryKey: ['branding'],

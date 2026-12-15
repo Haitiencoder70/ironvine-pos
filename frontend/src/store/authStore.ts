@@ -3,6 +3,7 @@ import { User, Organization } from '../types';
 
 interface AuthState {
   identityKey: string | null;
+  oidcSessionChecked: boolean;
   user: User | null;
   organization: Organization | null;
   /** True once the Clerk token has been fetched and stored in the API module. */
@@ -20,6 +21,7 @@ interface AuthState {
 
 export const useAuthStore = create<AuthState>((set) => ({
   identityKey: null,
+  oidcSessionChecked: false,
   user: null,
   organization: null,
   isTokenReady: false,

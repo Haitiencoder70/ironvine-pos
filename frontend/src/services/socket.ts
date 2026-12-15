@@ -1,6 +1,7 @@
 import { io, Socket } from 'socket.io-client';
 import { freshIdentityToken, getIdentity, isCurrentIdentity } from '../lib/browserIdentity';
 import { Order, InventoryItem, PurchaseOrder, Shipment } from '../types';
+import { isOidc } from '../config/deploymentProfile';
 
 let socket: Socket | null = null;
 
@@ -16,7 +17,9 @@ export const initSocket = async (): Promise<Socket> => {
   if (!isCurrentIdentity(identity)) throw new Error('Socket identity changed.');
   disconnectSocket();
   socket = io(import.meta.env['VITE_API_URL']?.replace(/\/api\/?$/, '') ?? window.location.origin, {
+    withCredentials: isOidc,
     auth: (callback) => {
+      if (isOidc) { callback({}); return; }
       void freshIdentityToken(identity).then(freshToken => {
         if (isCurrentIdentity(identity)) callback({ token: freshToken });
       }).catch(() => { if (isCurrentIdentity(identity)) disconnectSocket(); });

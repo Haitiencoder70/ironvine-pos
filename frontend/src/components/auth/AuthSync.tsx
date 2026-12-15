@@ -12,7 +12,7 @@ import { getCurrentSubdomain } from '../../utils/tenant';
 import { offlineSync } from '../../services/offlineSync';
 import { heartbeatService } from '../../services/heartbeatService';
 
-const currentUserSchema = z.object({
+export const currentUserSchema = z.object({
   id: z.string(), clerkUserId: z.string(), email: z.string(), firstName: z.string(), lastName: z.string(),
   avatarUrl: z.string().nullable().optional(), organizationId: z.string(), isActive: z.literal(true),
   role: z.enum(['OWNER', 'ADMIN', 'MANAGER', 'STAFF', 'VIEWER']), customPermissions: z.record(z.boolean()).nullable().optional(),

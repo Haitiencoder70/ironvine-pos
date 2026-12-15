@@ -1,8 +1,10 @@
 import { Bars3Icon, SignalSlashIcon, PlusIcon, ArrowsPointingOutIcon } from '@heroicons/react/24/outline';
-import { UserButton, OrganizationSwitcher, useOrganization } from '@clerk/clerk-react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { UserButton, OrganizationSwitcher } from '@clerk/clerk-react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useUiStore } from '../../store/uiStore';
 import { useOfflineStore } from '../../store/offlineStore';
+import { useAuthStore } from '../../store/authStore';
+import { isOidc } from '../../config/deploymentProfile';
 
 const routeLabels: Record<string, string> = {
   '/dashboard':       'Dashboard',
@@ -33,7 +35,7 @@ export function TopBar(): React.JSX.Element {
   const { setSidebarOpen, enterFocusMode } = useUiStore();
   const { isOnline, isBackendReachable } = useOfflineStore();
   const effectivelyOffline = !isOnline || !isBackendReachable;
-  const { organization } = useOrganization();
+  const { organization, user } = useAuthStore();
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -116,7 +118,7 @@ export function TopBar(): React.JSX.Element {
       </button>
 
       {/* Org switcher — always visible so you can switch/activate an org */}
-      <OrganizationSwitcher
+      {!isOidc && <OrganizationSwitcher
         hidePersonal
         appearance={{
           elements: {
@@ -126,16 +128,18 @@ export function TopBar(): React.JSX.Element {
             organizationPreviewTextContainer: 'hidden sm:flex',
           },
         }}
-      />
+      />}
 
       {/* Clerk user avatar */}
-      <UserButton
+      {isOidc ? <Link to="/settings/profile" aria-label="My profile" className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-white/10 bg-white/10 text-sm font-bold text-white">
+        {(user?.firstName?.[0] ?? user?.email?.[0] ?? 'U').toUpperCase()}
+      </Link> : <UserButton
         appearance={{
           elements: {
             avatarBox: 'w-7 h-7 ring-1 ring-white/10 shadow-[0_0_12px_rgba(255,107,0,0.15)]',
           },
         }}
-      />
+      />}
     </header>
   );
 }

@@ -24,7 +24,7 @@ import { BrandingSettings } from './BrandingSettings';
 import { RolesPermissionsTab } from './RolesPermissions';
 import { useAuthStore } from '../../store/authStore';
 import type { OrgSettings, OrgUser, NotificationSettings } from '../../types';
-import { isCitadelle } from '../../config/deploymentProfile';
+import { isCitadelle, isOidc } from '../../config/deploymentProfile';
 
 // ─── Tab definition ───────────────────────────────────────────────────────────
 
@@ -235,17 +235,18 @@ function UsersTab() {
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <p className="text-sm text-secondary">{users.length} team member{users.length !== 1 ? 's' : ''}</p>
-        <button
+        {!isOidc && <button
           onClick={() => setShowInvite(true)}
           className="min-h-[44px] px-4 rounded-xl bg-[#ff6b00] text-white text-sm font-semibold hover:bg-[#e55f00] transition-colors flex items-center gap-2"
         >
           <UserPlusIcon className="h-4 w-4" />
           Invite User
-        </button>
+        </button>}
       </div>
+      {isOidc && <p className="text-sm text-slate-400">Employee accounts are created by an administrator in the identity provider and linked to PrintFlow by an infrastructure administrator.</p>}
 
       {/* Invite Form */}
-      {showInvite && (
+      {!isOidc && showInvite && (
         <div className="glass-panel border-orange-500/20 rounded-2xl p-5 space-y-4">
           <h3 className="text-sm font-semibold text-slate-100">Invite New Team Member</h3>
           <form onSubmit={handleInvite} className="space-y-3">

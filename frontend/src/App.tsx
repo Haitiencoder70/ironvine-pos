@@ -8,7 +8,7 @@ import { UpgradeModal } from '@/components/UpgradeModal';
 import { setUpgradeModalHandler } from '@/lib/api';
 import { getCentralAppUrl, isCentralAppDomain, isMainDomain, shouldUseCentralAppDomain } from '@/utils/tenant';
 import { useBranding } from '@/hooks/useBranding';
-import { isCitadelle } from '@/config/deploymentProfile';
+import { isCitadelle, isOidc } from '@/config/deploymentProfile';
 
 // Lazy-load every page bundle so only the current route's JS is downloaded
 const OrganizationSignup = lazy(() => import('@/pages/signup/OrganizationSignup').then(m => ({ default: m.OrganizationSignup })));
@@ -84,7 +84,7 @@ const appRouter = createBrowserRouter([
   },
   {
     path: '/invite/accept',
-    element: <Suspense fallback={<PageFallback />}><InviteAcceptPage /></Suspense>,
+    element: isOidc ? <Navigate to="/sign-in" replace /> : <Suspense fallback={<PageFallback />}><InviteAcceptPage /></Suspense>,
   },
   {
     // Support both /signup and /sign-up (Clerk uses the hyphenated version)

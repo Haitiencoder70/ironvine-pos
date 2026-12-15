@@ -1,8 +1,22 @@
 import type { JSX } from 'react';
 import { SignIn } from '@clerk/clerk-react';
-import { isCitadelle } from '../config/deploymentProfile';
+import { isCitadelle, isOidc } from '../config/deploymentProfile';
 
 export function SignInPage(): JSX.Element {
+  if (isOidc) {
+    return (
+      <div className="min-h-screen flex items-center justify-center p-4">
+        <div className="w-full max-w-md rounded-2xl border border-white/10 bg-slate-950 p-8 text-center">
+          <img src="/printflow-logo-horizontal.svg" alt="PrintFlow POS" className="mx-auto mb-8 h-12" />
+          <h1 className="text-2xl font-bold text-white">Employee sign in</h1>
+          <p className="mt-3 text-slate-400">Use your approved business account.</p>
+          <a href="/api/oidc/login" className="mt-8 inline-flex min-h-[52px] w-full items-center justify-center rounded-xl bg-orange-600 px-6 font-semibold text-white hover:bg-orange-500">
+            Continue to sign in
+          </a>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="min-h-screen flex items-center justify-center p-4">
       <div

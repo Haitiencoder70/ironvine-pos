@@ -3,6 +3,7 @@ import { useOfflineStore } from '../store/offlineStore';
 import { freshIdentityToken, getIdentity, isCurrentIdentity, isIdentityReady } from '../lib/browserIdentity';
 import { openOfflineDatabase, type QueuedMutation } from '../lib/offlineDatabase';
 import { queryClient } from '../lib/queryClient';
+import { isOidc } from '../config/deploymentProfile';
 export type { QueuedMutation } from '../lib/offlineDatabase';
 const origin = (import.meta.env['VITE_API_URL'] as string | undefined) ?? window.location.origin;
 export const API_BASE_URL = origin.endsWith('/api') ? origin : `${origin}/api`;
@@ -93,7 +94,8 @@ export const offlineSync = {
             const token = await freshIdentityToken(snapshot);
             if (!isCurrentIdentity(snapshot)) break;
             await axios({ baseURL: API_BASE_URL, url: mutation.url, method: mutation.method, data: mutation.data, timeout: 15000, signal: snapshot.signal,
-              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, 'Idempotency-Key': mutation.id, ...(snapshot.identity.slug ? { 'X-Organization-Slug': snapshot.identity.slug } : {}) } });
+              withCredentials: isOidc,
+              headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}), 'Idempotency-Key': mutation.id, ...(snapshot.identity.slug ? { 'X-Organization-Slug': snapshot.identity.slug } : {}) } });
             await this.complete(mutation.id);
             if (isCurrentIdentity(snapshot)) await queryClient.invalidateQueries();
           } catch (error: unknown) {
