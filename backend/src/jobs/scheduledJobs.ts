@@ -144,6 +144,13 @@ export function startScheduledJobs(): void {
     cron.schedule('0 10 * * *', () => run(`limits:${utcDay()}`, checkPlanLimits));
     cron.schedule('0 8 * * 1', () => run(`usage:${utcDay()}`, sendWeeklyUsageReports));
   }
+  if (env.AUTH_PROVIDER === 'oidc') {
+    cron.schedule('15 2 * * *', () => run(`oidc-cleanup:${utcDay()}`, async () => {
+      const expired = { lt: new Date() };
+      await prisma.authSession.deleteMany({ where: { expiresAt: expired } });
+      await prisma.oidcLogin.deleteMany({ where: { expiresAt: expired } });
+    }));
+  }
 
   // 1st of each month at 00:05 UTC — snapshot monthly counters
   cron.schedule('5 0 1 * *', () => {

@@ -4,13 +4,15 @@ import { AuthenticatedRequest } from '../types';
 import { AppError } from './errorHandler';
 import { logger } from '../lib/logger';
 import { env } from '../config/env';
+import { localSessionMiddleware } from '../services/oidcAuth';
 
-const rawClerkAuth = clerkMiddleware({
-  publishableKey: env.CLERK_PUBLISHABLE_KEY,
-  secretKey: env.CLERK_SECRET_KEY,
-});
+const rawClerkAuth = env.AUTH_PROVIDER === 'clerk' ? clerkMiddleware({
+  publishableKey: env.CLERK_PUBLISHABLE_KEY!,
+  secretKey: env.CLERK_SECRET_KEY!,
+}) : null;
 
 export const clerkAuth = (req: Request, res: Response, next: NextFunction): void => {
+  if (!rawClerkAuth) return next(new AppError(404, 'Route unavailable.', 'PROFILE_ROUTE_DISABLED'));
   try {
     rawClerkAuth(req, res, (err) => {
       if (err) {
@@ -33,8 +35,10 @@ export const clerkAuth = (req: Request, res: Response, next: NextFunction): void
   }
 };
 
+export const providerAuth = env.AUTH_PROVIDER === 'oidc' ? localSessionMiddleware : clerkAuth;
+
 /**
- * Verify the request carries a valid Clerk session with an active org context.
+ * Verify the selected provider supplied a valid session with an active org context.
  *
  * Must run AFTER `clerkAuth` (which populates `getAuth(req)`).
  * Tenant matching and DB user provisioning happen later, after `injectTenant`
@@ -45,6 +49,13 @@ export async function requireAuth(
   _res: Response,
   next: NextFunction,
 ): Promise<void> {
+  if (env.AUTH_PROVIDER === 'oidc') {
+    if (!(req as AuthenticatedRequest).auth?.internalUserId) {
+      return next(new AppError(401, 'Authentication required.', 'UNAUTHENTICATED'));
+    }
+    next();
+    return;
+  }
   const auth = getAuth(req);
 
   if (!auth.userId) {
@@ -59,6 +70,7 @@ export async function requireAuth(
     userId:  auth.userId,
     orgId:   auth.orgId,
     orgRole: auth.orgRole ?? '',
+    provider: 'clerk',
   };
 
   next();

@@ -37,6 +37,32 @@ describe('Citadelle profile', () => {
     expect(() => require('../app')).not.toThrow();
   });
 
+  it('starts the Citadelle OIDC app without Clerk, Stripe, or Resend credentials', () => {
+    process.env.NODE_ENV = 'production';
+    process.env.DEPLOYMENT_PROFILE = 'citadelle';
+    process.env.AUTH_PROVIDER = 'oidc';
+    process.env.CITADELLE_ORGANIZATION_ID = 'org_local';
+    process.env.DATABASE_URL = 'postgresql://local:local@localhost:5432/printflow';
+    process.env.FRONTEND_URL = 'https://pos.example.test';
+    process.env.OIDC_ISSUER_URL = 'https://identity.example.test/application/o/printflow/';
+    process.env.OIDC_CLIENT_ID = 'printflow';
+    process.env.OIDC_CLIENT_SECRET = 'test-secret';
+    process.env.OIDC_REDIRECT_URI = 'https://pos.example.test/api/oidc/callback';
+    process.env.OIDC_POST_LOGOUT_REDIRECT_URI = 'https://pos.example.test/sign-in';
+    process.env.S3_BUCKET = 'public';
+    process.env.S3_PRIVATE_BUCKET = 'private';
+    process.env.S3_ACCESS_KEY = 'local';
+    process.env.S3_SECRET_KEY = 'local';
+    process.env.S3_ENDPOINT = 'https://storage.example.test';
+    process.env.S3_PUBLIC_URL = 'https://files.example.test';
+    delete process.env.CLERK_SECRET_KEY;
+    delete process.env.CLERK_PUBLISHABLE_KEY;
+    delete process.env.STRIPE_SECRET_KEY;
+    delete process.env.STRIPE_WEBHOOK_SECRET;
+    delete process.env.RESEND_API_KEY;
+    expect(() => require('../app')).not.toThrow();
+  });
+
   it('allows business writes for an expired trial without querying entitlements', async () => {
     process.env.DEPLOYMENT_PROFILE = 'citadelle';
     process.env.CITADELLE_ORGANIZATION_ID = 'org_local';

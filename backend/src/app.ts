@@ -17,7 +17,8 @@ import { requestTimer } from './services/performanceMonitor';
 
 import { env } from './config/env';
 import { errorHandler } from './middleware/errorHandler';
-import { clerkAuth, requireAuth } from './middleware/auth';
+import { providerAuth, requireAuth } from './middleware/auth';
+import { beginLogin, finishLogin, endSession, sessionDetails, localOriginGuard } from './services/oidcAuth';
 import { injectTenant } from './middleware/tenant';
 import { requireActiveMembership } from './middleware/authorize';
 import { checkSubscriptionWriteAccess } from './middleware/usage';
@@ -209,20 +210,28 @@ if (env.DEPLOYMENT_PROFILE === 'saas') app.use('/api/tracking', trackingRouter);
 // ─── Stripe webhook (before clerkAuth — raw body, no Clerk JWT) ──────────
 
 // ─── Public org invite endpoints (no auth — accept-invite page) ───────────
-app.use('/api/organization', publicInviteRouter);
+if (env.AUTH_PROVIDER === 'clerk') app.use('/api/organization', publicInviteRouter);
 
-// ─── Clerk auth middleware ────────────────────────────────────────────────
-// Parses and verifies the Clerk JWT for all /api routes below.
-app.use('/api', clerkAuth);
+if (env.AUTH_PROVIDER === 'oidc') {
+  app.use('/api', localOriginGuard);
+  app.get('/api/oidc/login', authLimiter, beginLogin);
+  app.get('/api/oidc/callback', authLimiter, finishLogin);
+  app.get('/api/oidc/session', sessionDetails);
+  app.post('/api/oidc/logout', endSession);
+}
+
+// ─── Selected auth provider ───────────────────────────────────────────────
+// Clerk verifies SaaS JWTs; OIDC validates server-side Citadelle sessions.
+app.use('/api', providerAuth);
 
 // ─── Signup endpoints (auth but no tenant context yet) ───────────────────
 if (env.DEPLOYMENT_PROFILE === 'saas') app.use('/api/organizations', organizationsRouter);
 
 // ─── Tenant + auth middleware chain ──────────────────────────────────────
 // Order matters:
-//   1. requireAuth   → verifies Clerk JWT session, attaches req.auth so that
+//   1. requireAuth   → verifies the selected provider's session, attaches req.auth so that
 //                       injectTenant can read auth.orgId for the cross-check.
-//   2. injectTenant  → resolves org from subdomain or Clerk orgId,
+//   2. injectTenant  → resolves and verifies the permitted organization,
 //                       sets req.organizationId / req.organizationDbId,
 //                       runs ORG_MISMATCH guard (needs req.auth populated),
 //                       and pushes a TenantContext into AsyncLocalStorage

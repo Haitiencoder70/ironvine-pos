@@ -18,6 +18,7 @@ export async function resolveActiveMembership(clerkUserId: string, organizationI
     if (!existing.isActive) throw new AppError(403, 'Membership is inactive.', 'INACTIVE_MEMBERSHIP');
     return existing;
   }
+  if (env.AUTH_PROVIDER === 'oidc') throw new AppError(403, 'Employee access has not been approved.', 'OIDC_EMPLOYEE_NOT_LINKED');
   // Live Clerk lookup is required for JIT provisioning: signed session claims
   // can outlive membership removal. Existing inactive rows must never be revived.
   const memberships = await clerkClient.organizations.getOrganizationMembershipList({ organizationId: clerkOrgId, userId: [clerkUserId] });
@@ -43,6 +44,10 @@ export async function resolveActiveMembership(clerkUserId: string, organizationI
 export async function syncClerkMembership(organizationId: string, clerkUserId: string, role: UserRole, active: boolean): Promise<void> {
   const org = await prisma.organization.findUniqueOrThrow({ where: { id: organizationId } });
   disconnectUserSockets(clerkUserId, org.clerkOrgId);
+  if (env.AUTH_PROVIDER === 'oidc') {
+    if (!active) await prisma.authSession.deleteMany({ where: { organizationId, user: { clerkUserId } } });
+    return;
+  }
   try {
     if (!active) {
       await clerkClient.organizations.deleteOrganizationMembership({ organizationId: org.clerkOrgId, userId: clerkUserId });

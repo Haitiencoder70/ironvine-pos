@@ -54,8 +54,10 @@ if (env.DEPLOYMENT_PROFILE === 'saas') {
 
 // ── Team management ───────────────────────────────────────────────────────────
 organizationRouter.get('/team',                      authorize('users:view'), getTeam);
-organizationRouter.post('/team/invite',               authorize('users:invite'), inviteUserHandler);
-organizationRouter.delete('/team/invites/:inviteId',  authorize('users:invite'), cancelInviteHandler);
+if (env.AUTH_PROVIDER === 'clerk') {
+  organizationRouter.post('/team/invite',               authorize('users:invite'), inviteUserHandler);
+  organizationRouter.delete('/team/invites/:inviteId',  authorize('users:invite'), cancelInviteHandler);
+}
 organizationRouter.delete('/team/:userId',            authorize('users:remove'), removeUser);
 organizationRouter.patch('/team/:userId/role',        authorize('users:edit'), updateUserRole);
 

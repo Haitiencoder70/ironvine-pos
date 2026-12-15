@@ -64,6 +64,9 @@ model Organization {
   shipments                Shipment[]
   stockMovements           StockMovement[]
   users                    User[]
+  authIdentities           AuthIdentity[]
+  authSessions             AuthSession[]
+  oidcLogins               OidcLogin[]
   vendors                  Vendor[]
   images                   Image[]
   organizationInvites      OrganizationInvite[]
@@ -118,11 +121,57 @@ model User {
   createdAt           DateTime     @default(now())
   updatedAt           DateTime     @updatedAt
   organization        Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  authIdentities      AuthIdentity[]
+  authSessions        AuthSession[]
 
   @@unique([clerkUserId, organizationId])
   @@unique([email, organizationId])
   @@index([organizationId])
   @@map("users")
+}
+
+/// Explicit administrator-approved links. Email claims never create or link a user.
+model AuthIdentity {
+  id             String       @id @default(cuid())
+  organizationId String
+  userId         String
+  issuer         String
+  subject        String
+  createdAt      DateTime     @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([issuer, subject])
+  @@unique([userId, issuer])
+  @@index([organizationId])
+  @@map("auth_identities")
+}
+
+model AuthSession {
+  tokenHash      String       @id
+  organizationId String
+  userId         String
+  expiresAt      DateTime
+  createdAt      DateTime     @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, expiresAt])
+  @@index([userId])
+  @@map("auth_sessions")
+}
+
+model OidcLogin {
+  stateHash      String       @id
+  organizationId String
+  verifier       String
+  nonce          String
+  expiresAt      DateTime
+  createdAt      DateTime     @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, expiresAt])
+  @@map("oidc_logins")
 }
 
 model Customer {

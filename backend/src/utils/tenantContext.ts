@@ -9,7 +9,7 @@ export interface TenantContext {
 
 const storage = new AsyncLocalStorage<TenantContext>();
 
-export type SystemDatabaseAccessReason = 'stripe-webhook' | 'public-tracking' | 'invitation' | 'signup' | 'scheduled-job' | 'socket-membership';
+export type SystemDatabaseAccessReason = 'stripe-webhook' | 'public-tracking' | 'invitation' | 'signup' | 'scheduled-job' | 'socket-membership' | 'oidc-auth' | 'identity-link';
 const systemDatabaseAccess = new AsyncLocalStorage<SystemDatabaseAccessReason>();
 
 /** Explicitly authorize tenant-free database work at a trusted entry point. */

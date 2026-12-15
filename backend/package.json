@@ -16,6 +16,7 @@
     "db:seed": "tsx prisma/seed.ts",
     "seed:marketing-demo": "tsx src/scripts/seed-marketing-demo.ts",
     "db:validate": "prisma validate",
+    "auth:link-oidc": "tsx src/scripts/linkOidcIdentity.ts",
     "lint": "eslint src/",
     "typecheck": "tsc --noEmit",
     "type-check": "tsc --noEmit",
@@ -46,6 +47,7 @@
     "helmet": "^8.0.0",
     "multer": "^2.1.1",
     "node-cron": "^4.2.1",
+    "openid-client": "^6.9.1",
     "redis": "^5.12.1",
     "resend": "^4.0.0",
     "sharp": "^0.35.4",
@@ -74,7 +76,7 @@
     "typescript-eslint": "^8.0.0"
   },
   "engines": {
-    "node": ">=22.0.0"
+    "node": ">=22.12.0"
   },
   "overrides": {
     "deepmerge-ts": "8.0.2",

@@ -4,6 +4,8 @@ import { verifyToken } from '@clerk/express';
 import { prisma } from './prisma';
 import { env } from '../config/env';
 import { runWithSystemDatabaseAccess } from '../utils/tenantContext';
+import { readLocalSession } from '../services/oidcAuth';
+import type { Request } from 'express';
 
 let ioInstance: SocketIOServer | null = null;
 
@@ -15,9 +17,20 @@ export function initIO(io: SocketIOServer): void {
   ioInstance = io;
   io.use(async (socket, next) => {
     try {
+      if (env.AUTH_PROVIDER === 'oidc') {
+        if (socket.handshake.headers.origin !== new URL(env.FRONTEND_URL).origin) throw new Error('Invalid socket origin');
+        const session = await readLocalSession(socket.request as Request);
+        if (!session) throw new Error('Active session required');
+        socket.data['clerkUserId'] = session.actorId;
+        socket.data['clerkOrgId'] = session.organizationExternalId;
+        socket.data['expiresAt'] = session.expiresAt.getTime();
+        socket.data['sessionHash'] = session.tokenHash;
+        next();
+        return;
+      }
       const token: unknown = socket.handshake.auth['token'];
       if (typeof token !== 'string') throw new Error('Authentication required');
-      const payload = await verifyToken(token, { secretKey: env.CLERK_SECRET_KEY });
+      const payload = await verifyToken(token, { secretKey: env.CLERK_SECRET_KEY! });
       const claims = payload as unknown as { sub: string; org_id?: string; o?: { id?: string }; exp: number };
       const clerkOrgId = claims.org_id ?? claims.o?.id;
       if (!clerkOrgId) throw new Error('Organization required');
@@ -74,8 +87,16 @@ export function emitToOrg(orgId: string, event: string, data: unknown): void {
     );
     const active = new Set(members.map((member) => member.clerkUserId));
     for (const socket of sockets) {
-      if (!active.has(String(socket.data['clerkUserId'])) || Number(socket.data['expiresAt']) <= Date.now()) socket.disconnect(true);
-      else socket.emit(event, data);
+      const activeSession = env.AUTH_PROVIDER === 'oidc'
+        ? await runWithSystemDatabaseAccess('socket-membership', () => prisma.authSession.findUnique({
+          where: { tokenHash: String(socket.data['sessionHash']) }, select: { expiresAt: true },
+        }))
+        : null;
+      if (!active.has(String(socket.data['clerkUserId'])) ||
+          Number(socket.data['expiresAt']) <= Date.now() ||
+          (env.AUTH_PROVIDER === 'oidc' && (!activeSession || activeSession.expiresAt <= new Date()))) {
+        socket.disconnect(true);
+      } else socket.emit(event, data);
     }
   })().catch((error: unknown) => logger.error('Socket membership check failed; event withheld', { error, orgId }));
 }

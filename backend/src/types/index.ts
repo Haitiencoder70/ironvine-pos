@@ -5,6 +5,9 @@ export interface AuthenticatedRequest extends Request {
     userId: string;
     orgId: string;
     orgRole: string;
+    provider?: 'clerk' | 'oidc';
+    internalUserId?: string;
+    sessionExpiresAt?: Date;
   };
   dbUser?: {
     id: string;

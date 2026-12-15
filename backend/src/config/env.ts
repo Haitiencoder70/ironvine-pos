@@ -4,10 +4,16 @@ const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   DEPLOYMENT_PROFILE: z.enum(['saas', 'citadelle']).default('saas'),
   CITADELLE_ORGANIZATION_ID: z.string().min(1).optional(),
+  AUTH_PROVIDER: z.enum(['clerk', 'oidc']).default('clerk'),
+  OIDC_ISSUER_URL: z.string().url().optional(),
+  OIDC_CLIENT_ID: z.string().min(1).optional(),
+  OIDC_CLIENT_SECRET: z.string().min(1).optional(),
+  OIDC_REDIRECT_URI: z.string().url().optional(),
+  OIDC_POST_LOGOUT_REDIRECT_URI: z.string().url().optional(),
   PORT: z.coerce.number().default(process.env.PORT ? Number(process.env.PORT) : 3001),
   DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
-  CLERK_SECRET_KEY: z.string().min(1, 'CLERK_SECRET_KEY is required').transform(s => s.replace(/^"|"$/g, '').trim()),
-  CLERK_PUBLISHABLE_KEY: z.string().min(1, 'CLERK_PUBLISHABLE_KEY is required').transform(s => s.replace(/^"|"$/g, '').trim()),
+  CLERK_SECRET_KEY: z.string().min(1).optional().transform(s => s?.replace(/^"|"$/g, '').trim()),
+  CLERK_PUBLISHABLE_KEY: z.string().min(1).optional().transform(s => s?.replace(/^"|"$/g, '').trim()),
   STRIPE_SECRET_KEY: z.string().min(1).optional(),
   STRIPE_WEBHOOK_SECRET: z.string().min(1).optional(),
   STRIPE_PRICE_STARTER: z.string().min(1).optional(),
@@ -25,6 +31,32 @@ const envSchema = z.object({
   CORS_ORIGINS: z.string().default('http://localhost:5173,https://pos.printflowpos.com'),
   PLATFORM_NOTIFY_EMAIL: z.string().email().optional(),
 }).superRefine((value, ctx) => {
+  if (value.DEPLOYMENT_PROFILE === 'saas' && value.AUTH_PROVIDER !== 'clerk') {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['AUTH_PROVIDER'], message: 'SaaS requires Clerk authentication' });
+  }
+  const authRequired = value.AUTH_PROVIDER === 'clerk'
+    ? ['CLERK_SECRET_KEY', 'CLERK_PUBLISHABLE_KEY'] as const
+    : ['OIDC_ISSUER_URL', 'OIDC_CLIENT_ID', 'OIDC_CLIENT_SECRET', 'OIDC_REDIRECT_URI', 'OIDC_POST_LOGOUT_REDIRECT_URI'] as const;
+  for (const key of authRequired) {
+    if (!value[key]) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [key], message: `${key} is required for ${value.AUTH_PROVIDER} authentication` });
+  }
+  if (value.AUTH_PROVIDER === 'oidc') {
+    if (value.OIDC_REDIRECT_URI && new URL(value.OIDC_REDIRECT_URI).origin !== new URL(value.FRONTEND_URL).origin) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['OIDC_REDIRECT_URI'], message: 'OIDC redirect must use the application origin' });
+    }
+    if (value.OIDC_REDIRECT_URI && (new URL(value.OIDC_REDIRECT_URI).pathname !== '/api/oidc/callback' || new URL(value.OIDC_REDIRECT_URI).search)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['OIDC_REDIRECT_URI'], message: 'OIDC redirect must be the exact application callback' });
+    }
+    if (value.OIDC_POST_LOGOUT_REDIRECT_URI && new URL(value.OIDC_POST_LOGOUT_REDIRECT_URI).origin !== new URL(value.FRONTEND_URL).origin) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['OIDC_POST_LOGOUT_REDIRECT_URI'], message: 'OIDC logout redirect must use the application origin' });
+    }
+    if (value.OIDC_POST_LOGOUT_REDIRECT_URI && (new URL(value.OIDC_POST_LOGOUT_REDIRECT_URI).pathname !== '/sign-in' || new URL(value.OIDC_POST_LOGOUT_REDIRECT_URI).search)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['OIDC_POST_LOGOUT_REDIRECT_URI'], message: 'OIDC logout redirect must be the sign-in page' });
+    }
+    if (value.NODE_ENV === 'production' && [value.FRONTEND_URL, value.OIDC_ISSUER_URL, value.OIDC_REDIRECT_URI].some(url => !url?.startsWith('https://'))) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['OIDC_ISSUER_URL'], message: 'Production OIDC URLs require HTTPS' });
+    }
+  }
   if (value.DEPLOYMENT_PROFILE === 'citadelle' && !value.CITADELLE_ORGANIZATION_ID) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['CITADELLE_ORGANIZATION_ID'], message: 'CITADELLE_ORGANIZATION_ID is required in the Citadelle profile' });
   }
@@ -74,7 +106,7 @@ export const env = parseEnv();
 
 // Mutate process.env directly so external libraries like clerkMiddleware
 // that read directly from process.env get the cleaned/unquoted versions.
-process.env.CLERK_SECRET_KEY = env.CLERK_SECRET_KEY;
-process.env.CLERK_PUBLISHABLE_KEY = env.CLERK_PUBLISHABLE_KEY;
+if (env.CLERK_SECRET_KEY) process.env.CLERK_SECRET_KEY = env.CLERK_SECRET_KEY;
+if (env.CLERK_PUBLISHABLE_KEY) process.env.CLERK_PUBLISHABLE_KEY = env.CLERK_PUBLISHABLE_KEY;
 
 export type Env = typeof env;
